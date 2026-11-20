@@ -4,7 +4,7 @@
 -- Курс: iceberg.db.exchange_rates.course_per_unit (сколько BYN за 1 единицу валюты).
 -- Соединение курса: календарный день реализации = дата курса
 -- и валюта документа = валюта курса. base_currency всегда BYN и в ключ не входит.
--- Для валюты BYN/BYR при отсутствии строки курса подставляется 1.
+-- Для валюты BYN курс всегда 1, строка в exchange_rates не ищется.
 -- Строка в другой валюте без курса на тот же день в итог не входит.
 -- Отрицательное количество уменьшает сумму.
 -- Каталог Trino: iceberg, схема db. Если каталог называется иначе, замените префикс.
@@ -84,12 +84,13 @@ priced AS (
         l.price_per_package,
         l.amount_in_units,
         CASE
-            WHEN l.currency IN ('BYN', 'BYR') THEN COALESCE(r.course_per_unit, CAST(1 AS decimal(12, 8)))
+            WHEN l.currency = 'BYN' THEN CAST(1 AS decimal(12, 8))
             ELSE r.course_per_unit
         END AS course_per_unit
     FROM lines AS l
     LEFT JOIN rates AS r
-        ON l.doc_date = r.rate_date
+        ON l.currency <> 'BYN'
+        AND l.doc_date = r.rate_date
         AND l.currency = r.currency
     WHERE l.price_per_package IS NOT NULL
         AND l.amount_in_units IS NOT NULL
