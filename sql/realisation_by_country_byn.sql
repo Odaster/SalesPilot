@@ -9,6 +9,7 @@ select
     r.country_of_execition as "страна",
     r.code_gp as "код гп",
     r.nomenclature as "наименование препарата",
+    sum(r.amount_in_units) as "количество",
     round(sum(r.price_per_package * r.amount_in_units * case
         when r.currency = 'BYN' then 1
         else e.course_per_unit
