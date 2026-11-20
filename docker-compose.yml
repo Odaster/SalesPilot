@@ -1,0 +1,146 @@
+version: '3.8'
+
+services:
+  # ---------- Хранилище ----------
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    container_name: seaweedfs
+    command: server -s3 -dir=/data -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    ports:
+      - "8333:8333"
+      - "9333:9333"
+      - "19333:19333"
+    volumes:
+      - seaweedfs_data:/data
+      - ./s3.json:/etc/seaweedfs/s3.json
+      - ./security.toml:/etc/seaweedfs/security.toml
+    networks:
+      - lakehouse
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  seaweedfs-init:
+    image: chrislusf/seaweedfs:latest
+    container_name: seaweedfs-init
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      until echo 'cluster.check' | weed shell -master=seaweedfs:9333 >/dev/null 2>&1; do
+        echo 'waiting for master...'; sleep 2;
+      done;
+      echo 's3.bucket.create -name warehouse' | weed shell -master=seaweedfs:9333;
+      echo 's3.bucket.create -name lake' | weed shell -master=seaweedfs:9333;
+      echo 's3.bucket.create -name iceberg' | weed shell -master=seaweedfs:9333;
+      echo 'All buckets created';
+      "
+    networks:
+      - lakehouse
+
+
+  # ---------- Postgres для каталога ----------
+  postgres:
+    image: postgres:16-alpine
+    container_name: iceberg-postgres
+    environment:
+      POSTGRES_USER: iceberg
+      POSTGRES_PASSWORD: iceberg_password
+      POSTGRES_DB: iceberg_catalog
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - lakehouse
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iceberg -d iceberg_catalog"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  # ---------- Iceberg iceberg-REST с Postgres ----------
+  iceberg-rest:
+    build:
+      context: .
+      dockerfile: iceberg-rest/Dockerfile
+    image: custom-iceberg-rest:1.0
+    container_name: iceberg-rest
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs-init:
+        condition: service_completed_successfully
+    ports:
+      - "8181:8181"
+    environment:
+      - CATALOG_CATALOG__IMPL=org.apache.iceberg.jdbc.JdbcCatalog
+      - CATALOG_URI=jdbc:postgresql://postgres:5432/iceberg_catalog
+      - CATALOG_JDBC_USER=iceberg
+      - CATALOG_JDBC_PASSWORD=iceberg_password
+      - CATALOG_WAREHOUSE=s3://warehouse/
+      - CATALOG_IO__IMPL=org.apache.iceberg.aws.s3.S3FileIO
+      - CATALOG_S3_ENDPOINT=http://seaweedfs:8333
+      - CATALOG_S3_PATH__STYLE__ACCESS=true
+      - CATALOG_S3_ACCESS__KEY__ID=admin
+      - CATALOG_S3_SECRET__ACCESS__KEY=password
+      - AWS_ACCESS_KEY_ID=admin
+      - AWS_SECRET_ACCESS_KEY=password
+      - AWS_REGION=us-east-1
+    networks:
+      lakehouse:
+        aliases:
+          - rest
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8181/v1/config"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # ---------- Spark ----------
+  spark-iceberg:
+    build:
+      dockerfile: Dockerfile.spark
+    container_name: spark-iceberg
+    depends_on:
+      iceberg-rest:
+        condition: service_healthy
+    environment:
+      - AWS_ACCESS_KEY_ID=admin
+      - AWS_SECRET_ACCESS_KEY=password
+      - AWS_REGION=us-east-1
+    volumes:
+      - ./spark-defaults.conf:/opt/spark/conf/spark-defaults.conf
+      - ./init/hadoop-aws.jar:/opt/spark/jars/hadoop-aws.jar
+      - ./init/aws-sdk.jar:/opt/spark/jars/aws-sdk.jar
+    ports:
+      - "8888:8888"
+      - "8080:8080"
+    networks:
+      - lakehouse
+
+  # ---------- Trino ----------
+  trino:
+    image: trinodb/trino:latest
+    container_name: trino
+    depends_on:
+      iceberg-rest:
+        condition: service_healthy
+    ports:
+      - "8085:8080"
+    volumes:
+      - ./trino/catalog:/etc/trino/catalog
+    networks:
+      - lakehouse
+
+volumes:
+  seaweedfs_data:
+  postgres_data:
+
+networks:
+  lakehouse:
+    driver: bridge
