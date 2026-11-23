@@ -1,12 +1,12 @@
 from datetime import datetime
 from io import BytesIO
+import os
 import boto3
 import pandas as pd
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import coalesce, col, concat_ws, lit, sha2, regexp_replace, try_to_timestamp
 
 
-# 1. НАСТРОЙКИ И СЛОВАРЬ ПЕРЕВОДА КОЛОНОК
 S3_ENDPOINT = "http://seaweedfs:8333"
 ACCESS_KEY = "admin"
 SECRET_KEY = "password"
@@ -14,6 +14,8 @@ BUCKET_LANDING = "lake"
 
 load_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 s3_key = f"landing/production_reports/load_date=2026-11-20/Производство.xlsx"
+
+source_file = os.path.basename(s3_key)
 
 SKIP_ROWS_TOP = 8
 
@@ -27,7 +29,6 @@ COLUMN_TRANSLATION = {
     "Количество": "amount",
 }
 
-# 2. СКАЧИВАНИЕ СЫРОГО ФАЙЛА ИЗ S3 (LAKE)
 s3_client = boto3.client(
     "s3",
     endpoint_url=S3_ENDPOINT,
@@ -39,42 +40,32 @@ s3_client = boto3.client(
 response = s3_client.get_object(Bucket=BUCKET_LANDING, Key=s3_key)
 excel_bytes = BytesIO(response["Body"].read())
 
-# 3. ОЧИСТКА И ПЕРЕВОД В PANDAS
 pdf = pd.read_excel(excel_bytes, skiprows=SKIP_ROWS_TOP, engine="openpyxl")
 
-# А. Убираем пустые столбцы между данными (R8C2, R8C3 и т.д.)
 pdf = pdf.dropna(axis=1, how="all")
 pdf = pdf.loc[:, ~pdf.columns.astype(str).str.startswith("Unnamed:")]
 
-# Убираем случайные пробелы и переносы строк в русских заголовках перед маппингом
 pdf.columns = [str(c).strip().replace("\n", " ") for c in pdf.columns]
 
-# Б. Отрезаем строку "Итого" и всё, что может идти после нее (подписи, примечания)
-# Ищем слово "Итого" в любом столбце таблицы
 mask_total = pdf.apply(
     lambda row: row.astype(str).str.contains(r"\bИтого\b", case=False, na=False).any(),
     axis=1,
 )
 
 if mask_total.any():
-    # Находим индекс первой строки со словом "Итого" и обрезаем таблицу строго до нее
     first_total_idx = mask_total.idxmax()
     pdf = pdf.loc[: first_total_idx - 1]
 
-# Дополнительно убираем полностью пустые строки, если они были перед "Итого"
 pdf = pdf.dropna(how="all")
 
-# В. Переводим названия колонок по словарю
 pdf = pdf.rename(columns=COLUMN_TRANSLATION)
 
 expected_cols = list(COLUMN_TRANSLATION.values())
 pdf = pdf[expected_cols]
 
-# Г. Защита от конфликта типов при передаче в Spark
 for c in pdf.select_dtypes(include=["object"]).columns:
     pdf[c] = pdf[c].astype(str).replace({"nan": None, "None": None})
 
-# 4. ЗАПИСЬ В ICEBERG ЧЕРЕЗ SPARK
 spark = (
     SparkSession.builder.appName("ExcelRTYLandingToIceberg")
     .config("spark.sql.legacy.timeParserPolicy", "CORRECTED")
@@ -112,18 +103,12 @@ df = df.withColumn(
 
 df = df.withColumn("code_gp", col("code_gp").cast("int"))
 
-# Добавляем технический хэш строки row_id и дату загрузки
-df = df.withColumn(
-    "row_id",
-    sha2(
-        concat_ws(
-            "||", *[coalesce(col(c).cast("string"), lit("__NULL__")) for c in expected_cols]
-        ),
-        256,
-    ),
-).withColumn("load_date", lit(load_date))
+df = df.withColumn("amount", col("amount").cast("int"))
 
-# Создаем базу (namespace) и сохраняем таблицу в формате Parquet под управлением Iceberg
+df = df.withColumn("source_file", lit(source_file))
+
+df = df.withColumn("load_date", lit(load_date)) 
+
 spark.sql("CREATE NAMESPACE IF NOT EXISTS iceberg.db")
 
 df.writeTo("iceberg.db.production") \
