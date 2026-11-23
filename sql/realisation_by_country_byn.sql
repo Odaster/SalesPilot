@@ -30,7 +30,7 @@ lines as (
         on r.currency <> 'BYN'
         and date(r.date) = e.course_date
         and r.currency = e.currency
-)
+),
 by_product as (
     select
         nomenclature,
