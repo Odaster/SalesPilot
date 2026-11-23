@@ -1,4 +1,4 @@
--- Итог реализации в BYN.
+-- Итог реализации в BYN, одна строка на номенклатуру.
 -- Строка: price_per_package * amount_in_units * course_per_unit.
 -- BYN: курс 1, exchange_rates не ищем.
 -- Остальные валюты: date(realisation.date) = date(exchange_rates.course_date)
