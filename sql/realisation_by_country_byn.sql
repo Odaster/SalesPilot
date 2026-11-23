@@ -17,8 +17,6 @@ with rates as (
 ),
 lines as (
     select
-        r.country_of_execition,
-        r.code_gp,
         r.nomenclature,
         try_cast(r.amount_in_units as decimal(18, 3)) as amount_in_units,
         try_cast(r.price_per_package as decimal(18, 4)) as price_per_package,
@@ -33,8 +31,6 @@ lines as (
         and r.currency = e.currency
 )
 select
-    country_of_execition as "страна",
-    code_gp as "код гп",
     nomenclature as "наименование препарата",
     sum(amount_in_units) as "количество",
     round(sum(price_per_package * amount_in_units * course_per_unit), 2) as "общая цена byn"
@@ -42,5 +38,5 @@ from lines
 where amount_in_units is not null
     and price_per_package is not null
     and course_per_unit is not null
-group by country_of_execition, code_gp, nomenclature
-order by country_of_execition, code_gp, nomenclature
+group by nomenclature
+order by nomenclature
