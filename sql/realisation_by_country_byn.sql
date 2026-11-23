@@ -1,4 +1,5 @@
 -- Итог реализации в BYN, одна строка на номенклатуру.
+-- Итоговое количество и итоговая сумма одинаковы в каждой строке: это общий итог за все даты.
 -- Строка: price_per_package * amount_in_units * course_per_unit.
 -- BYN: курс 1, exchange_rates не ищем.
 -- Остальные валюты: date(realisation.date) = date(exchange_rates.course_date)
@@ -30,13 +31,22 @@ lines as (
         and date(r.date) = e.course_date
         and r.currency = e.currency
 )
+by_product as (
+    select
+        nomenclature,
+        sum(amount_in_units) as amount_in_units,
+        sum(price_per_package * amount_in_units * course_per_unit) as total_byn
+    from lines
+    where amount_in_units is not null
+        and price_per_package is not null
+        and course_per_unit is not null
+    group by nomenclature
+)
 select
     nomenclature as "наименование препарата",
-    sum(amount_in_units) as "количество",
-    round(sum(price_per_package * amount_in_units * course_per_unit), 2) as "общая цена byn"
-from lines
-where amount_in_units is not null
-    and price_per_package is not null
-    and course_per_unit is not null
-group by nomenclature
+    amount_in_units as "количество",
+    round(total_byn, 2) as "общая цена byn",
+    sum(amount_in_units) over () as "итоговое количество",
+    round(sum(total_byn) over (), 2) as "итоговая сумма"
+from by_product
 order by nomenclature
