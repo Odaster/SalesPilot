@@ -1,0 +1,135 @@
+"""Чтение таблиц DWH из контейнера Trino в pandas.
+
+Скрипт запускается на хосте, рядом с docker-compose.yml.
+Trino опубликован как localhost:8085 (внутри сети контейнеров это trino:8080).
+
+    pip install -r requirements-forecast.txt
+    python forecast/extract_dwh.py
+    python forecast/extract_dwh.py --table realisation --limit 20
+
+В ноутбуке или в своём ML-скрипте:
+
+    from forecast.extract_dwh import load_table, read_sql
+
+    sales = load_table("realisation")
+    demand = load_table("requests")
+    production = load_table("production")
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+from decimal import Decimal
+from pathlib import Path
+
+import pandas as pd
+from trino.dbapi import connect
+
+HOST = os.environ.get("TRINO_HOST", "localhost")
+PORT = int(os.environ.get("TRINO_PORT", "8085"))
+USER = os.environ.get("TRINO_USER", "salespilot")
+CATALOG = os.environ.get("TRINO_CATALOG", "iceberg")
+SCHEMA = os.environ.get("TRINO_SCHEMA", "db")
+
+TABLES = {
+    "realisation": f"{CATALOG}.{SCHEMA}.realisation",
+    "requests": f"{CATALOG}.{SCHEMA}.requests",
+    "production": f"{CATALOG}.{SCHEMA}.production",
+    "exchange_rates": f"{CATALOG}.{SCHEMA}.exchange_rates",
+}
+
+
+def connect_trino():
+    """Подключение к Trino с хоста. Пароля у локального контейнера нет."""
+    return connect(
+        host=HOST,
+        port=PORT,
+        user=USER,
+        catalog=CATALOG,
+        schema=SCHEMA,
+        http_scheme="http",
+        source="salespilot-forecast",
+    )
+
+
+def read_sql(sql: str) -> pd.DataFrame:
+    """Выполнить один SELECT и вернуть DataFrame.
+
+    Decimal из Iceberg переводится в float, чтобы дальше его брал sklearn/pandas.
+    """
+    statement = sql.strip().rstrip(";")
+    with connect_trino() as conn:
+        cursor = conn.cursor()
+        cursor.execute(statement)
+        columns = [desc[0] for desc in cursor.description]
+        rows = cursor.fetchall()
+    frame = pd.DataFrame(rows, columns=columns)
+    return _decimals_to_float(frame)
+
+
+def load_table(name: str, limit: int | None = None) -> pd.DataFrame:
+    """Прочитать одну из таблиц: realisation, requests, production, exchange_rates."""
+    if name not in TABLES:
+        known = ", ".join(TABLES)
+        raise KeyError(f"Неизвестная таблица {name!r}. Доступны: {known}")
+    sql = f"select * from {TABLES[name]}"
+    if limit is not None:
+        sql = f"{sql} limit {int(limit)}"
+    return read_sql(sql)
+
+
+def load_all(limit: int | None = None) -> dict[str, pd.DataFrame]:
+    return {name: load_table(name, limit=limit) for name in TABLES}
+
+
+def _decimals_to_float(frame: pd.DataFrame) -> pd.DataFrame:
+    converted = frame.copy()
+    for column in converted.columns:
+        if converted[column].dtype != object:
+            continue
+        sample = next((value for value in converted[column] if value is not None), None)
+        if isinstance(sample, Decimal):
+            converted[column] = converted[column].map(
+                lambda value: float(value) if isinstance(value, Decimal) else value
+            )
+    return converted
+
+
+def _save(frame: pd.DataFrame, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.suffix == ".csv":
+        frame.to_csv(path, index=False)
+        return
+    frame.to_parquet(path, index=False)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Выгрузить таблицы DWH из Trino в файлы.")
+    parser.add_argument(
+        "--table",
+        choices=sorted(TABLES),
+        help="Одна таблица. Без флага выгружаются все четыре.",
+    )
+    parser.add_argument("--limit", type=int, default=None, help="Ограничить число строк, для проверки связи.")
+    parser.add_argument(
+        "--out-dir",
+        default="forecast/out",
+        help="Куда писать parquet. По умолчанию forecast/out.",
+    )
+    parser.add_argument("--format", choices=("parquet", "csv"), default="parquet")
+    args = parser.parse_args()
+
+    names = [args.table] if args.table else list(TABLES)
+    out_dir = Path(args.out_dir)
+    print(f"Trino {HOST}:{PORT}, каталог {CATALOG}.{SCHEMA}, пользователь {USER}")
+    for name in names:
+        frame = load_table(name, limit=args.limit)
+        target = out_dir / f"{name}.{args.format}"
+        _save(frame, target)
+        print(f"{name}: {len(frame)} строк, {len(frame.columns)} колонок -> {target}")
+        print("  " + ", ".join(frame.columns))
+
+
+if __name__ == "__main__":
+    main()
