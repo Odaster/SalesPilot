@@ -136,13 +136,39 @@ def _decimals_to_float(frame: pd.DataFrame) -> pd.DataFrame:
     return converted
 
 
-def _save(frame: pd.DataFrame, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _write(frame: pd.DataFrame, path: Path) -> None:
     if path.suffix == ".csv":
         # BOM нужен Excel и PowerShell на русской Windows: без него UTF-8 читается как CP1251.
         frame.to_csv(path, index=False, encoding="utf-8-sig")
         return
     frame.to_parquet(path, index=False)
+
+
+def _free_path(path: Path) -> Path:
+    for index in range(1, 100):
+        marker = ".new" if index == 1 else f".new{index}"
+        candidate = path.with_name(f"{path.stem}{marker}{path.suffix}")
+        if not candidate.exists():
+            return candidate
+    return path.with_name(f"{path.stem}.new{path.suffix}")
+
+
+def _save(frame: pd.DataFrame, path: Path) -> Path:
+    """Записать таблицу. Если целевой файл открыт в Excel, сохранить копию рядом."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.stem}.writing{path.suffix}")
+    _write(frame, temporary)
+    try:
+        temporary.replace(path)
+    except PermissionError:
+        fallback = _free_path(path)
+        temporary.replace(fallback)
+        print(
+            f"  не смог перезаписать {path}: файл открыт в другой программе, обычно в Excel. "
+            f"Закройте его и запустите выгрузку ещё раз. Данные записал в {fallback}"
+        )
+        return fallback
+    return path
 
 
 def _text_sample(frame: pd.DataFrame) -> str:
@@ -177,8 +203,8 @@ def main() -> None:
     for name in names:
         frame = load_table(name, limit=args.limit)
         target = out_dir / f"{name}.{args.format}"
-        _save(frame, target)
-        print(f"{name}: {len(frame)} строк, {len(frame.columns)} колонок -> {target}")
+        saved = _save(frame, target)
+        print(f"{name}: {len(frame)} строк, {len(frame.columns)} колонок -> {saved}")
         print("  " + ", ".join(frame.columns))
         sample = _text_sample(frame)
         if sample:
