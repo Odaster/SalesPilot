@@ -99,9 +99,20 @@ def _decimals_to_float(frame: pd.DataFrame) -> pd.DataFrame:
 def _save(frame: pd.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.suffix == ".csv":
-        frame.to_csv(path, index=False)
+        # BOM нужен Excel и PowerShell на русской Windows: без него UTF-8 читается как CP1251.
+        frame.to_csv(path, index=False, encoding="utf-8-sig")
         return
     frame.to_parquet(path, index=False)
+
+
+def _text_sample(frame: pd.DataFrame) -> str:
+    for column in ("nomenclature", "client", "counteragent", "source_file", "country_of_execition", "country_of_execution"):
+        if column not in frame.columns or frame.empty:
+            continue
+        value = next((item for item in frame[column] if isinstance(item, str) and item.strip()), None)
+        if value:
+            return f"{column}={value}"
+    return ""
 
 
 def main() -> None:
@@ -129,6 +140,9 @@ def main() -> None:
         _save(frame, target)
         print(f"{name}: {len(frame)} строк, {len(frame.columns)} колонок -> {target}")
         print("  " + ", ".join(frame.columns))
+        sample = _text_sample(frame)
+        if sample:
+            print(f"  пример: {sample}")
 
 
 if __name__ == "__main__":
