@@ -51,4 +51,33 @@ order by nomenclature
 <img width="1109" height="504" alt="image" src="https://github.com/user-attachments/assets/2df6fbb8-aa10-4c9a-b903-204a80c79d3d" />
 
 <img width="591" height="40" alt="image" src="https://github.com/user-attachments/assets/4950848b-049b-4bfa-9fd2-a4ca83afcf94" />
+Trino localhost:8085, каталог iceberg.db, пользователь salespilot
+realisation: 84349 строк, 8 колонок -> forecast\out\realisation.csv
+  client, date, code_gp, nomenclature, country_of_execition, currency, amount_in_units, price_per_package
+  пример: nomenclature=Пароксетин
+requests: 76375 строк, 8 колонок -> forecast\out\requests.csv
+  counteragent, date, code_gp, nomenclature, country_of_execution, currency, declared_or_requested, calculated_package_price
+  пример: nomenclature=Гамифрон
+production: 23098 строк, 7 колонок -> forecast\out\production.csv
+  date, code_gp, nomenclature, country_of_execution, currency, price, amount
+  пример: nomenclature=Ибупрофен
+Traceback (most recent call last):
+  File "D:\DWH\Sales_pilot\forecast\extract_dwh.py", line 189, in <module>
+    main()
+  File "D:\DWH\Sales_pilot\forecast\extract_dwh.py", line 180, in main
+    _save(frame, target)
+  File "D:\DWH\Sales_pilot\forecast\extract_dwh.py", line 143, in _save
+    frame.to_csv(path, index=False, encoding="utf-8-sig")
+  File "C:\Users\Egorov-V\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\generic.py", line 4026, in to_csv
+    return DataFrameRenderer(formatter).to_csv(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Egorov-V\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\io\formats\format.py", line 1027, in to_csv
+    csv_formatter.save()
+  File "C:\Users\Egorov-V\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\io\formats\csvs.py", line 251, in save
+    with get_handle(
+         ^^^^^^^^^^^
+  File "C:\Users\Egorov-V\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\io\common.py", line 945, in get_handle
+    handle = open(
+             ^^^^^
+PermissionError: [Errno 13] Permission denied: 'forecast\\out\\exchange_rates.csv'
 
