@@ -32,12 +32,51 @@ USER = os.environ.get("TRINO_USER", "salespilot")
 CATALOG = os.environ.get("TRINO_CATALOG", "iceberg")
 SCHEMA = os.environ.get("TRINO_SCHEMA", "db")
 
+# source_file и load_date в выгрузку не входят: это служебные поля загрузки.
 TABLES = {
-    "realisation": f"{CATALOG}.{SCHEMA}.realisation",
-    "requests": f"{CATALOG}.{SCHEMA}.requests",
-    "production": f"{CATALOG}.{SCHEMA}.production",
-    "exchange_rates": f"{CATALOG}.{SCHEMA}.exchange_rates",
+    "realisation": (
+        "client",
+        "date",
+        "code_gp",
+        "nomenclature",
+        "country_of_execition",
+        "currency",
+        "amount_in_units",
+        "price_per_package",
+    ),
+    "requests": (
+        "counteragent",
+        "date",
+        "code_gp",
+        "nomenclature",
+        "country_of_execution",
+        "currency",
+        "declared_or_requested",
+        "calculated_package_price",
+    ),
+    "production": (
+        "date",
+        "code_gp",
+        "nomenclature",
+        "country_of_execution",
+        "currency",
+        "price",
+        "amount",
+    ),
+    "exchange_rates": (
+        "currency",
+        "base_currency",
+        "course_date",
+        "course_numerator",
+        "course_denominator",
+        "course_per_unit",
+        "amount_of_records",
+    ),
 }
+
+
+def _table_name(name: str) -> str:
+    return f"{CATALOG}.{SCHEMA}.{name}"
 
 
 def connect_trino():
@@ -73,7 +112,8 @@ def load_table(name: str, limit: int | None = None) -> pd.DataFrame:
     if name not in TABLES:
         known = ", ".join(TABLES)
         raise KeyError(f"Неизвестная таблица {name!r}. Доступны: {known}")
-    sql = f"select * from {TABLES[name]}"
+    columns = ", ".join(TABLES[name])
+    sql = f"select {columns} from {_table_name(name)}"
     if limit is not None:
         sql = f"{sql} limit {int(limit)}"
     return read_sql(sql)
