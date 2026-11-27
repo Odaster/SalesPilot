@@ -1,0 +1,80 @@
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    headers: {
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(init?.headers || {}),
+    },
+  });
+  if (!response.ok) {
+    let detail = "Ошибка запроса";
+    try {
+      const body = await response.json();
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch {
+      detail = response.statusText || detail;
+    }
+    throw new ApiError(response.status, detail);
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
+}
+
+export type Role = "sales" | "admin" | "superadmin";
+export type Source = "asufp" | "onec";
+
+export type User = {
+  login: string;
+  role: Role;
+  role_label: string;
+  active: boolean;
+};
+
+export type Column = { key: string; label: string };
+export type TableMeta = { key: string; label: string; forecast: boolean; columns: Column[] };
+
+export type Meta = {
+  user: User;
+  tables: TableMeta[];
+  sources: { key: Source; label: string; floor: string }[];
+  roles: { key: Role; label: string }[];
+  local_login: boolean;
+};
+
+export type Point = { month: string; value: number };
+
+export type Summary = {
+  table: string;
+  label: string;
+  source: Source;
+  fact_sum: number;
+  fact_qty: number;
+  forecast_sum: number;
+  forecast_qty: number;
+  sum_points: Point[];
+  qty_points: Point[];
+  fact_labels: string[];
+  mape_sum: number | null;
+  mape_qty: number | null;
+  forecast_start: string;
+  forecast_end: string;
+  empty: boolean;
+  nomenclature?: string;
+  model?: string;
+};
+
+export type Bounds = {
+  min_date: string;
+  max_date: string | null;
+  source_mode: "column" | "date";
+  floor: string;
+};
