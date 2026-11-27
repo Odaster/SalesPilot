@@ -45,102 +45,86 @@ order by nomenclature
 
 PS D:\DWH\SalesPilot> docker compose up -d --build salespilot-db salespilot-api salespilot-web
 WARN[0000] D:\DWH\SalesPilot\docker-compose.yml: the attribute `version` is obsolete, it will be ignored, please remove it to avoid potential confusion
-[+] Building 131.9s (23/27)
+[+] Building 125.1s (27/28)
  => [internal] load local bake definitions                                                                         0.0s
  => => reading from stdin 1.03kB                                                                                   0.0s
- => [salespilot-api internal] load build definition from Dockerfile                                                0.1s
- => => transferring dockerfile: 244B                                                                               0.0s
- => [salespilot-web internal] load build definition from Dockerfile                                                0.1s
- => => transferring dockerfile: 289B                                                                               0.0s
- => [salespilot-api internal] load metadata for docker.io/library/python:3.11-slim                                 3.1s
- => [salespilot-web internal] load metadata for docker.io/library/nginx:1.27-alpine                                3.1s
- => [salespilot-web internal] load metadata for docker.io/library/node:22-alpine                                   3.1s
- => [auth] library/python:pull token for registry-1.docker.io                                                      0.0s
- => [auth] library/nginx:pull token for registry-1.docker.io                                                       0.0s
+ => [salespilot-api internal] load build definition from Dockerfile                                                0.0s
+ => => transferring dockerfile: 324B                                                                               0.0s
+ => [salespilot-web internal] load build definition from Dockerfile                                                0.0s
+ => => transferring dockerfile: 1.20kB                                                                             0.0s
+ => [salespilot-web internal] load metadata for docker.io/library/node:22-bookworm-slim                            2.2s
+ => [salespilot-web internal] load metadata for docker.io/library/nginx:1.27-alpine                                1.7s
+ => [salespilot-api internal] load metadata for docker.io/library/python:3.11-slim                                 1.4s
  => [auth] library/node:pull token for registry-1.docker.io                                                        0.0s
- => [salespilot-api internal] load .dockerignore                                                                   0.1s
+ => [auth] library/nginx:pull token for registry-1.docker.io                                                       0.0s
+ => [auth] library/python:pull token for registry-1.docker.io                                                      0.0s
+ => [salespilot-api internal] load .dockerignore                                                                   0.0s
  => => transferring context: 75B                                                                                   0.0s
- => [salespilot-web internal] load .dockerignore                                                                   0.1s
- => => transferring context: 60B                                                                                   0.0s
- => [salespilot-api 1/5] FROM docker.io/library/python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f0498  31.9s
- => => resolve docker.io/library/python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e04  0.1s
- => => sha256:7cb68d39cd284bb0f746ee037b6c487e5cb431f600487f124bca7f6b433851ea 248B / 248B                         0.2s
- => => sha256:03bf319e97a9288588235831373f7e1eb9277b2b24375f84d97bd3c6192ba808 14.47MB / 14.47MB                  15.8s
- => => sha256:ac4f3e55c8492b4403bd1889a560387dc9a1fadff3bfc48a7b085e0738a5fcb4 1.29MB / 1.29MB                     1.8s
- => => sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861 29.84MB / 29.84MB                  30.3s
- => => extracting sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861                          0.6s
- => => extracting sha256:ac4f3e55c8492b4403bd1889a560387dc9a1fadff3bfc48a7b085e0738a5fcb4                          0.1s
- => => extracting sha256:03bf319e97a9288588235831373f7e1eb9277b2b24375f84d97bd3c6192ba808                          0.4s
- => => extracting sha256:7cb68d39cd284bb0f746ee037b6c487e5cb431f600487f124bca7f6b433851ea                          0.0s
- => [salespilot-api internal] load build context                                                                   0.1s
- => => transferring context: 43.86kB                                                                               0.0s
- => [salespilot-web build 1/6] FROM docker.io/library/node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680  55.8s
- => => resolve docker.io/library/node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde  0.1s
- => => sha256:177fffbd7f516ce769745a38154a76ab1cc31d9f87f1c4ea5e448f6548fea4c4 443B / 443B                         0.3s
- => => sha256:e868d1035e5072f0e369d44b840e8532b9500f7cc74aa8c908ccd2e1b9898eb3 1.26MB / 1.26MB                     1.5s
- => => sha256:87aaee1f6667374a3b8e33a252954e01b1fac9749bb0c570022533b9120d13a1 56.25MB / 56.25MB                  52.4s
- => => extracting sha256:87aaee1f6667374a3b8e33a252954e01b1fac9749bb0c570022533b9120d13a1                          1.0s
- => => extracting sha256:e868d1035e5072f0e369d44b840e8532b9500f7cc74aa8c908ccd2e1b9898eb3                          0.0s
- => => extracting sha256:177fffbd7f516ce769745a38154a76ab1cc31d9f87f1c4ea5e448f6548fea4c4                          0.0s
- => [salespilot-web internal] load build context                                                                   0.2s
- => => transferring context: 114.19kB                                                                              0.0s
- => [salespilot-web stage-1 1/3] FROM docker.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743  23.1s
- => => resolve docker.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76f  0.1s
- => => sha256:39c2ddfd6010082a4a646e7ca44e95aca9bf3eaebc00f17f7ccc2954004f2a7d 15.52MB / 15.52MB                  16.5s
- => => sha256:34a64644b756511a2e217f0508e11d1a572085d66cd6dc9a555a082ad49a3102 1.40kB / 1.40kB                     0.3s
- => => sha256:197eb75867ef4fcecd4724f17b0972ab0489436860a594a9445f8eaff8155053 1.21kB / 1.21kB                     0.1s
- => => sha256:81bd8ed7ec6789b0cb7f1b47ee731c522f6dba83201ec73cd6bca1350f582948 402B / 402B                         0.1s
- => => sha256:d7e5070240863957ebb0b5a44a5729963c3462666baa2947d00628cb5f2d5773 955B / 955B                         0.1s
- => => sha256:b464cfdf2a6319875aeb27359ec549790ce14d8214fcb16ef915e4530e5ed235 629B / 629B                         0.1s
- => => sha256:61ca4f733c802afd9e05a32f0de0361b6d713b8b53292dc15fb093229f648674 1.79MB / 1.79MB                     2.3s
- => => sha256:f18232174bc91741fdf3da96d85011092101a032a93a388b79e99e69c2d5c870 3.64MB / 3.64MB                     3.4s
- => => extracting sha256:f18232174bc91741fdf3da96d85011092101a032a93a388b79e99e69c2d5c870                          0.1s
- => => extracting sha256:61ca4f733c802afd9e05a32f0de0361b6d713b8b53292dc15fb093229f648674                          0.1s
- => => extracting sha256:b464cfdf2a6319875aeb27359ec549790ce14d8214fcb16ef915e4530e5ed235                          0.0s
- => => extracting sha256:d7e5070240863957ebb0b5a44a5729963c3462666baa2947d00628cb5f2d5773                          0.0s
- => => extracting sha256:81bd8ed7ec6789b0cb7f1b47ee731c522f6dba83201ec73cd6bca1350f582948                          0.0s
- => => extracting sha256:197eb75867ef4fcecd4724f17b0972ab0489436860a594a9445f8eaff8155053                          0.0s
- => => extracting sha256:34a64644b756511a2e217f0508e11d1a572085d66cd6dc9a555a082ad49a3102                          0.0s
- => => extracting sha256:39c2ddfd6010082a4a646e7ca44e95aca9bf3eaebc00f17f7ccc2954004f2a7d                          0.3s
- => [salespilot-web stage-1 2/3] COPY nginx.conf /etc/nginx/conf.d/default.conf                                    0.1s
- => [salespilot-api 2/5] WORKDIR /app                                                                              0.1s
+ => [salespilot-api 1/5] FROM docker.io/library/python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f04982  0.0s
+ => => resolve docker.io/library/python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e04  0.0s
+ => [salespilot-api internal] load build context                                                                   0.0s
+ => => transferring context: 776B                                                                                  0.0s
+ => CACHED [salespilot-api 2/5] WORKDIR /app                                                                       0.0s
  => [salespilot-api 3/5] COPY requirements.txt .                                                                   0.0s
- => CANCELED [salespilot-api 4/5] RUN pip install --no-cache-dir -r requirements.txt                              95.5s
- => [salespilot-web build 2/6] WORKDIR /src                                                                        0.1s
- => [salespilot-web build 3/6] COPY package.json package-lock.json ./                                              0.1s
- => ERROR [salespilot-web build 4/6] RUN npm ci                                                                   71.4s
+ => [salespilot-api 4/5] RUN pip install --no-cache-dir --retries 5 -r requirements.txt                          112.8s
+ => [salespilot-web internal] load .dockerignore                                                                   0.0s
+ => => transferring context: 60B                                                                                   0.0s
+ => [salespilot-web build 1/6] FROM docker.io/library/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd30990  50.4s
+ => => resolve docker.io/library/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5  0.0s
+ => => sha256:6ab344e3c84533fcae757b7e9524cd91782fb54b556b1c646fbed525c778fb21 445B / 445B                         0.2s
+ => => sha256:f1ba352bd2d94c2e4431afde1b4b13e4769ae9d655d8008a076f5098a62a08e1 1.71MB / 1.71MB                     2.5s
+ => => sha256:39c6e77e2b8aaac8c41e361d47146661fa582ed40100519f225c9ad04fe27c79 49.90MB / 49.90MB                  49.0s
+ => => sha256:a91b0b7a87666b52e2c664aeb242d0c929b898fe8c4bc5ee8493095c175dd00a 3.31kB / 3.31kB                     0.4s
+ => => sha256:b1dd3d113aab1041fd80cc61d9db7ffbc058f756bf46fc149a0d9aa8b85935f4 28.25MB / 28.25MB                  31.7s
+ => => extracting sha256:b1dd3d113aab1041fd80cc61d9db7ffbc058f756bf46fc149a0d9aa8b85935f4                          0.7s
+ => => extracting sha256:a91b0b7a87666b52e2c664aeb242d0c929b898fe8c4bc5ee8493095c175dd00a                          0.0s
+ => => extracting sha256:39c6e77e2b8aaac8c41e361d47146661fa582ed40100519f225c9ad04fe27c79                          1.0s
+ => => extracting sha256:f1ba352bd2d94c2e4431afde1b4b13e4769ae9d655d8008a076f5098a62a08e1                          0.1s
+ => => extracting sha256:6ab344e3c84533fcae757b7e9524cd91782fb54b556b1c646fbed525c778fb21                          0.0s
+ => [salespilot-web internal] load build context                                                                   0.0s
+ => => transferring context: 1.72kB                                                                                0.0s
+ => [salespilot-web stage-1 1/3] FROM docker.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d07432  0.0s
+ => => resolve docker.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76f  0.0s
+ => CACHED [salespilot-web stage-1 2/3] COPY nginx.conf /etc/nginx/conf.d/default.conf                             0.0s
+ => [salespilot-web build 2/6] WORKDIR /src                                                                        0.2s
+ => [salespilot-web build 3/6] COPY package.json package-lock.json ./                                              0.0s
+ => [salespilot-web build 4/6] RUN set -eu;     ok=0;     i=1;     while [ "$i" -le 3 ]; do       if npm ci --no  71.0s
+ => [salespilot-api 5/5] COPY . .                                                                                  0.1s
+ => CANCELED [salespilot-api] exporting to image                                                                   9.7s
+ => => exporting layers                                                                                            9.7s
+ => [salespilot-web build 5/6] COPY . .                                                                            0.0s
+ => ERROR [salespilot-web build 6/6] RUN npm run build                                                             0.3s
 ------
- > [salespilot-web build 4/6] RUN npm ci:
-71.29 npm error Exit handler never called!
-71.29 npm error This is an error with npm itself. Please report this error at:
-71.29 npm error   <https://github.com/npm/cli/issues>
-71.29 npm error A complete log of this run can be found in: /root/.npm/_logs/2026-11-27T11_42_09_820Z-debug-0.log
+ > [salespilot-web build 6/6] RUN npm run build:
+0.288
+0.288 > build
+0.288 > tsc --noEmit && vite build
+0.288
+0.292 sh: 1: tsc: not found
 ------
-Dockerfile:4
+Dockerfile:27
 
 --------------------
 
-   2 |     WORKDIR /src
+  25 |         test "$ok" = 1
 
-   3 |     COPY package.json package-lock.json ./
+  26 |     COPY . .
 
-   4 | >>> RUN npm ci
+  27 | >>> RUN npm run build
 
-   5 |     COPY . .
+  28 |
 
-   6 |     RUN npm run build
+  29 |     FROM nginx:1.27-alpine
 
 --------------------
 
-target salespilot-web: failed to solve: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1
+target salespilot-web: failed to solve: process "/bin/sh -c npm run build" did not complete successfully: exit code: 127
 
 
 
-View build details: docker-desktop://dashboard/build/default/default/wyaqyqvfg8ica5pdxo0xcraci
+View build details: docker-desktop://dashboard/build/default/default/2szawkmtjh0bvqmj4yazla8o4
 
 
 What's next:
     Debug this Compose error with Gordon → docker ai "help me fix this compose error"
-PS D:\DWH\SalesPilot>
-
 
