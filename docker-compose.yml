@@ -123,6 +123,29 @@ services:
     networks:
       - lakehouse
 
+  # ---------- Postgres SalesPilot: активные пользователи и их права ----------
+  # Отдельный контейнер. Каталог Iceberg остаётся в postgres (iceberg-postgres).
+  salespilot-db:
+    image: postgres:16-alpine
+    container_name: salespilot-postgres
+    environment:
+      POSTGRES_USER: salespilot
+      POSTGRES_PASSWORD: salespilot_password
+      POSTGRES_DB: salespilot
+    ports:
+      - "5432:5432"
+    volumes:
+      - salespilot_postgres:/var/lib/postgresql/data
+      - ./sql/salespilot_users.sql:/docker-entrypoint-initdb.d/01-users.sql:ro
+    networks:
+      - lakehouse
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U salespilot -d salespilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
   # ---------- Trino ----------
   trino:
     image: trinodb/trino:latest
@@ -140,6 +163,7 @@ services:
 volumes:
   seaweedfs_data:
   postgres_data:
+  salespilot_postgres:
 
 networks:
   lakehouse:
