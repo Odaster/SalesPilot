@@ -35,7 +35,20 @@ def test_forecast_window_continues_after_last_fact():
     points, score = forecast_window(history, date(2025, 1, 1), date(2025, 3, 1), "naive")
     assert [point["month"] for point in points] == ["2025-01-01", "2025-02-01", "2025-03-01"]
     assert points[0]["value"] == 1
-    assert score is not None
+    assert score["mape"] is not None
+    assert score["mae"] is not None
+
+
+def test_linear_model_scores_the_holdout():
+    history = {
+        date(year, month, 1): float((year - 2023) * 12 + month)
+        for year in (2023, 2024)
+        for month in range(1, 13)
+    }
+    points, score = forecast_window(history, date(2025, 1, 1), date(2025, 2, 1), "linear")
+    assert len(points) == 2
+    assert score["rmse"] is not None
+    assert score["r2"] is not None
 
 
 def test_long_period_is_rejected():

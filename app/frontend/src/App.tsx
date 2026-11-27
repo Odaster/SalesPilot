@@ -31,6 +31,7 @@ export type Selection = {
   forecastEnd: string;
   factMonths: 3 | 6 | 12;
   nomenclature: string;
+  model: string;
 };
 
 const DEFAULT_SELECTION: Selection = {
@@ -39,6 +40,7 @@ const DEFAULT_SELECTION: Selection = {
   forecastEnd: "2027-02-28",
   factMonths: 6,
   nomenclature: "",
+  model: "holt",
 };
 
 export default function App() {
