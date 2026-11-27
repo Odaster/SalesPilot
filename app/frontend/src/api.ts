@@ -65,6 +65,12 @@ export type Summary = {
   fact_labels: string[];
   mape_sum: number | null;
   mape_qty: number | null;
+  mae_sum: number | null;
+  mae_qty: number | null;
+  rmse_sum: number | null;
+  rmse_qty: number | null;
+  r2_sum: number | null;
+  r2_qty: number | null;
   forecast_start: string;
   forecast_end: string;
   empty: boolean;

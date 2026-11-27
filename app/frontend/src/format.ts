@@ -41,6 +41,11 @@ export function compact(value: number): string {
   return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(value);
 }
 
+export function metric(value: number | null, digits = 2): string {
+  if (value === null || Number.isNaN(value)) return "—";
+  return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(value);
+}
+
 export function percent(value: number | null): string {
   if (value === null || Number.isNaN(value)) return "—";
   return `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(value)} %`;

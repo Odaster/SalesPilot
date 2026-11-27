@@ -32,6 +32,12 @@ create table forecast_run (
     model text not null,
     mape_sum double precision,
     mape_qty double precision,
+    mae_sum double precision,
+    mae_qty double precision,
+    rmse_sum double precision,
+    rmse_qty double precision,
+    r2_sum double precision,
+    r2_qty double precision,
     trained_at timestamptz not null default now()
 );
 

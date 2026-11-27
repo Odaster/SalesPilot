@@ -19,7 +19,7 @@ from catalog import (
     can_train,
     tables_for,
 )
-from forecast_engine import forecast_window
+from forecast_engine import empty_score, forecast_window
 from sql_guard import guard_select
 from trino_io import TrinoUnavailable, bounds, monthly, preview_with_source, run_select, search_nomenclature
 
@@ -180,6 +180,7 @@ def overview(
     production_source: str = "asufp",
     forecast_start: date | None = None,
     forecast_end: date | None = None,
+    model: str = "holt",
     sp_session: str | None = Cookie(default=None),
 ):
     _current(sp_session)
@@ -195,7 +196,7 @@ def overview(
         for key, source in chosen.items():
             history = _history(SERIES[key], source, None)
             start, end = _window(history, forecast_start, forecast_end)
-            summary = _summarize(history, start, end, fact_months, "holt")
+            summary = _summarize(history, start, end, fact_months, _model(model))
             summary["table"] = key
             summary["label"] = SERIES[key].label
             summary["source"] = source
@@ -270,10 +271,23 @@ def train(body: TrainBody, sp_session: str | None = Cookie(default=None)):
     start = date(last.year + (1 if last.month == 12 else 0), 1 if last.month == 12 else last.month + 1, 1)
     end_month = start.month + 2
     end = date(start.year + (end_month - 1) // 12, (end_month - 1) % 12 + 1, 1)
-    _, mape_sum = forecast_window(sums, start, end, model)
-    _, mape_qty = forecast_window(qty, start, end, model)
-    db.save_run(series.key, source, model, mape_sum, mape_qty)
-    return {"series": series.key, "source": source, "model": model, "mape_sum": mape_sum, "mape_qty": mape_qty, "runs": db.latest_runs()}
+    _, sum_score = forecast_window(sums, start, end, model)
+    _, qty_score = forecast_window(qty, start, end, model)
+    db.save_run(series.key, source, model, sum_score, qty_score)
+    return {
+        "series": series.key,
+        "source": source,
+        "model": model,
+        "mape_sum": sum_score["mape"],
+        "mape_qty": qty_score["mape"],
+        "mae_sum": sum_score["mae"],
+        "mae_qty": qty_score["mae"],
+        "rmse_sum": sum_score["rmse"],
+        "rmse_qty": qty_score["rmse"],
+        "r2_sum": sum_score["r2"],
+        "r2_qty": qty_score["r2"],
+        "runs": db.latest_runs(),
+    }
 
 
 @app.get("/api/train")
@@ -353,8 +367,8 @@ def _source(source: str) -> str:
 
 
 def _model(model: str) -> str:
-    if model not in ("holt", "boost", "naive"):
-        raise HTTPException(400, "Модель: Хольт–Уинтерс, бустинг или сезонный наивный.")
+    if model not in ("holt", "boost", "naive", "linear", "forest", "gbr", "mlp"):
+        raise HTTPException(400, "Неизвестная модель.")
     return model
 
 
@@ -383,8 +397,8 @@ def _summarize(history: list[dict], start: date, end: date, fact_months: int, mo
     qty = {date.fromisoformat(str(row["month"])[:10]): float(row["qty"] or 0) for row in history}
     ordered = sorted(sums)
     fact_keys = ordered[-fact_months:]
-    sum_points, mape_sum = forecast_window(sums, start, end, model) if sums else ([], None)
-    qty_points, mape_qty = forecast_window(qty, start, end, model) if qty else ([], None)
+    sum_points, sum_score = forecast_window(sums, start, end, model) if sums else ([], empty_score())
+    qty_points, qty_score = forecast_window(qty, start, end, model) if qty else ([], empty_score())
     return {
         "fact_sum": sum(sums[key] for key in fact_keys),
         "fact_qty": sum(qty[key] for key in fact_keys),
@@ -393,8 +407,14 @@ def _summarize(history: list[dict], start: date, end: date, fact_months: int, mo
         "sum_points": sum_points,
         "qty_points": qty_points,
         "fact_labels": [key.isoformat() for key in fact_keys],
-        "mape_sum": mape_sum,
-        "mape_qty": mape_qty,
+        "mape_sum": sum_score["mape"],
+        "mape_qty": qty_score["mape"],
+        "mae_sum": sum_score["mae"],
+        "mae_qty": qty_score["mae"],
+        "rmse_sum": sum_score["rmse"],
+        "rmse_qty": qty_score["rmse"],
+        "r2_sum": sum_score["r2"],
+        "r2_qty": qty_score["r2"],
         "forecast_start": start.isoformat(),
         "forecast_end": end.isoformat(),
         "empty": not bool(history),

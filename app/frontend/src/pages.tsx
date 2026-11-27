@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ApiError, Bounds, Column, Meta, Role, Source, Summary, api } from "./api";
 import type { Selection } from "./App";
 import { BarChart, LineChart, PeriodPicker, axisLabels } from "./components";
-import { cell, clampDate, compact, formatRu, percent } from "./format";
+import { cell, clampDate, compact, formatRu, metric, percent } from "./format";
 
 const SOURCE_LABEL: Record<Source, string> = { asufp: "АСУФП", onec: "1С" };
 const SERIES = [
@@ -23,6 +23,7 @@ export function OverviewPage({ selection, setSelection }: { selection: Selection
       production_source: selection.sources.production,
       forecast_start: selection.forecastStart,
       forecast_end: selection.forecastEnd,
+      model: selection.model,
     });
     setError("");
     api<{ rows: Summary[] }>(`/api/overview?${params}`)
@@ -146,6 +147,7 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
       end: selection.forecastEnd,
       nomenclature: selection.nomenclature,
       fact_months: String(selection.factMonths),
+      model: selection.model,
     });
     api<Summary>(`/api/forecast?${params}`)
       .then((body) => {
@@ -153,7 +155,7 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
         setError("");
       })
       .catch((reason: ApiError) => setError(reason.message));
-  }, [table, source, selection.forecastStart, selection.forecastEnd, selection.nomenclature, selection.factMonths]);
+  }, [table, source, selection.forecastStart, selection.forecastEnd, selection.nomenclature, selection.factMonths, selection.model]);
 
   return (
     <div className="stack">
@@ -176,6 +178,18 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
           >
             <option value="asufp">АСУФП</option>
             <option value="onec">1С</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="small">Модель</span>
+          <select value={selection.model} onChange={(event) => setSelection({ ...selection, model: event.target.value })}>
+            <option value="linear">Линейная регрессия</option>
+            <option value="forest">Случайный лес</option>
+            <option value="gbr">Градиентный бустинг</option>
+            <option value="mlp">Нейросеть</option>
+            <option value="holt">Хольт–Уинтерс</option>
+            <option value="boost">Бустинг по номеру месяца</option>
+            <option value="naive">Сезонный наивный</option>
           </select>
         </label>
       </div>
@@ -236,7 +250,7 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
             </div>
           </div>
           <p>
-            {result.nomenclature}, {result.label.toLowerCase()}, {SOURCE_LABEL[source]}, {formatRu(result.forecast_start)} — {formatRu(result.forecast_end)}: сумма {compact(result.forecast_sum)} BYN, количество {compact(result.forecast_qty)}. Факт за {selection.factMonths} мес.: {compact(result.fact_sum)} BYN и {compact(result.fact_qty)}.
+            {result.nomenclature}, {result.label.toLowerCase()}, {SOURCE_LABEL[source]}, {modelLabel(selection.model)}, {formatRu(result.forecast_start)} — {formatRu(result.forecast_end)}: сумма {compact(result.forecast_sum)} BYN, количество {compact(result.forecast_qty)}. На отложенных трёх месяцах сумма: MAPE {percent(result.mape_sum)}, MAE {metric(result.mae_sum)}, RMSE {metric(result.rmse_sum)}, R² {metric(result.r2_sum, 3)}. Количество: MAPE {percent(result.mape_qty)}, MAE {metric(result.mae_qty)}, RMSE {metric(result.rmse_qty)}, R² {metric(result.r2_qty, 3)}.
           </p>
         </>
       )}
@@ -412,11 +426,24 @@ export function SqlPage() {
   );
 }
 
+type TrainRun = {
+  series: string;
+  source: string;
+  model: string;
+  mape_sum: number | null;
+  mape_qty: number | null;
+  mae_sum: number | null;
+  mae_qty: number | null;
+  rmse_sum: number | null;
+  rmse_qty: number | null;
+  r2_sum: number | null;
+  r2_qty: number | null;
+};
+
 export function TrainPage({ selection, setSelection }: { selection: Selection; setSelection: (value: Selection) => void }) {
   const [table, setTable] = useState<(typeof SERIES)[number]["key"]>("sales");
-  const [model, setModel] = useState("holt");
   const [bounds, setBounds] = useState<Bounds | null>(null);
-  const [runs, setRuns] = useState<{ series: string; source: string; model: string; mape_sum: number | null; mape_qty: number | null }[]>([]);
+  const [runs, setRuns] = useState<TrainRun[]>([]);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const source = selection.sources[table];
@@ -435,12 +462,14 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
     setError("");
     setNote("");
     try {
-      const body = await api<{ mape_sum: number | null; mape_qty: number | null; runs: typeof runs }>("/api/train", {
+      const body = await api<TrainRun & { runs: TrainRun[] }>("/api/train", {
         method: "POST",
-        body: JSON.stringify({ table, source, model, nomenclature: selection.nomenclature || null }),
+        body: JSON.stringify({ table, source, model: selection.model, nomenclature: selection.nomenclature || null }),
       });
       setRuns(body.runs);
-      setNote(`Обучение завершено. MAPE суммы ${percent(body.mape_sum)}, MAPE количества ${percent(body.mape_qty)}.`);
+      setNote(
+        `Обучение завершено. Сумма: MAPE ${percent(body.mape_sum)}, MAE ${metric(body.mae_sum)}, RMSE ${metric(body.rmse_sum)}, R² ${metric(body.r2_sum, 3)}. Количество: MAPE ${percent(body.mape_qty)}, MAE ${metric(body.mae_qty)}, RMSE ${metric(body.rmse_qty)}, R² ${metric(body.r2_qty, 3)}.`,
+      );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Обучение не выполнено");
     }
@@ -469,9 +498,13 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
         </label>
         <label className="field">
           <span className="small">Модель</span>
-          <select value={model} onChange={(event) => setModel(event.target.value)}>
+          <select value={selection.model} onChange={(event) => setSelection({ ...selection, model: event.target.value })}>
+            <option value="linear">Линейная регрессия</option>
+            <option value="forest">Случайный лес</option>
+            <option value="gbr">Градиентный бустинг</option>
+            <option value="mlp">Нейросеть</option>
             <option value="holt">Хольт–Уинтерс</option>
-            <option value="boost">Градиентный бустинг</option>
+            <option value="boost">Бустинг по номеру месяца</option>
             <option value="naive">Сезонный наивный</option>
           </select>
         </label>
@@ -486,10 +519,22 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
       {note && <div className="callout">{note}</div>}
       {error && <div className="callout warn">{error}</div>}
       <DataTable
-        headers={["Ряд", "Источник", "Модель", "MAPE суммы", "MAPE количества"]}
-        rows={runs.map((run) => [labelOf(run.series), SOURCE_LABEL[run.source as Source] || run.source, modelLabel(run.model), percent(run.mape_sum), percent(run.mape_qty)])}
+        headers={["Ряд", "Источник", "Модель", "MAPE суммы", "MAE суммы", "RMSE суммы", "R² суммы", "MAPE количества", "MAE количества", "RMSE количества", "R² количества"]}
+        rows={runs.map((run) => [
+          labelOf(run.series),
+          SOURCE_LABEL[run.source as Source] || run.source,
+          modelLabel(run.model),
+          percent(run.mape_sum),
+          metric(run.mae_sum),
+          metric(run.rmse_sum),
+          metric(run.r2_sum, 3),
+          percent(run.mape_qty),
+          metric(run.mae_qty),
+          metric(run.rmse_qty),
+          metric(run.r2_qty, 3),
+        ])}
       />
-      <p className="small">MAPE считается на последних трёх месяцах факта, которые модель не видела. Датасет читается из Trino, снимок для скрипта удобнее хранить в Parquet.</p>
+      <p className="small">Метрики считаются на последних трёх месяцах факта, которые модель не видела. Числа масштабируются, как в Final.py. На ряде короче 80 месяцев у леса меньше порог листа, иначе он предсказывает только среднее.</p>
     </div>
   );
 }
@@ -610,6 +655,10 @@ function labelOf(key: string): string {
 
 function modelLabel(model: string): string {
   if (model === "holt") return "Хольт–Уинтерс";
-  if (model === "boost") return "Градиентный бустинг";
+  if (model === "boost") return "Бустинг по номеру месяца";
+  if (model === "linear") return "Линейная регрессия";
+  if (model === "forest") return "Случайный лес";
+  if (model === "gbr") return "Градиентный бустинг";
+  if (model === "mlp") return "Нейросеть";
   return "Сезонный наивный";
 }
