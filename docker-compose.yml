@@ -146,6 +146,34 @@ services:
       retries: 10
       start_period: 10s
 
+  # ---------- Приложение прогноза ----------
+  salespilot-api:
+    build:
+      context: ./app/backend
+    container_name: salespilot-api
+    environment:
+      DATABASE_URL: postgresql://salespilot:salespilot_password@salespilot-db:5432/salespilot
+      TRINO_HOST: trino
+      TRINO_PORT: "8080"
+      TRINO_USER: salespilot
+      SESSION_SECRET: local-salespilot-session
+    depends_on:
+      salespilot-db:
+        condition: service_healthy
+    networks:
+      - lakehouse
+
+  salespilot-web:
+    build:
+      context: ./app/frontend
+    container_name: salespilot-web
+    ports:
+      - "8088:80"
+    depends_on:
+      - salespilot-api
+    networks:
+      - lakehouse
+
   # ---------- Trino ----------
   trino:
     image: trinodb/trino:latest

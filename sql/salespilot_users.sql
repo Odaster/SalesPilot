@@ -24,3 +24,20 @@ comment on column app_user.role is
     'sales — отдел продаж, admin — администратор, superadmin — суперадмин';
 comment on column app_user.active is
     'false — вход в SalesPilot закрыт, запись домена сохраняется';
+
+create table forecast_run (
+    id bigint generated always as identity primary key,
+    series text not null,
+    source text not null,
+    model text not null,
+    mape_sum double precision,
+    mape_qty double precision,
+    trained_at timestamptz not null default now()
+);
+
+-- Стартовые учётные записи локальной коробки. Пароля у них нет.
+insert into app_user (login, role) values
+    ('planner@company.local', 'sales'),
+    ('warehouse@company.local', 'sales'),
+    ('analyst@company.local', 'admin'),
+    ('owner@company.local', 'superadmin');

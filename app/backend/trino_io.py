@@ -1,0 +1,270 @@
+"""Чтение Iceberg через Trino. Имена колонок только из каталога приложения."""
+
+from __future__ import annotations
+
+import os
+import re
+from datetime import date, datetime
+from decimal import Decimal
+from threading import Lock
+
+from trino.dbapi import connect
+from trino.exceptions import TrinoUserError
+
+from catalog import SOURCE_FLOOR, SOURCE_LABEL, SERIES, Series
+
+HOST = os.environ.get("TRINO_HOST", "trino")
+PORT = int(os.environ.get("TRINO_PORT", "8080"))
+USER = os.environ.get("TRINO_USER", "salespilot")
+CATALOG = os.environ.get("TRINO_CATALOG", "iceberg")
+SCHEMA = os.environ.get("TRINO_SCHEMA", "db")
+
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_columns: dict[str, set[str]] = {}
+_lock = Lock()
+
+
+class TrinoUnavailable(RuntimeError):
+    pass
+
+
+def _connection():
+    try:
+        return connect(
+            host=HOST,
+            port=PORT,
+            user=USER,
+            catalog=CATALOG,
+            schema=SCHEMA,
+            http_scheme="http",
+            source="salespilot",
+            request_timeout=60,
+        )
+    except Exception as exc:
+        raise TrinoUnavailable("Нет соединения с Trino. Проверьте, что контейнер trino запущен.") from exc
+
+
+def query(sql: str, params: list | None = None) -> list[dict]:
+    try:
+        with _connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(sql, params or None)
+            if cursor.description is None:
+                return []
+            names = [item[0] for item in cursor.description]
+            return [{names[index]: _jsonable(value) for index, value in enumerate(row)} for row in cursor.fetchall()]
+    except TrinoUnavailable:
+        raise
+    except TrinoUserError as exc:
+        raise ValueError(exc.message or "Trino отклонил запрос.") from exc
+    except Exception as exc:
+        message = str(exc)
+        if "Connection" in message or "timed out" in message or "refused" in message or "Name or service not known" in message:
+            raise TrinoUnavailable("Нет соединения с Trino. Проверьте, что контейнер trino запущен.") from exc
+        raise
+
+
+def table_columns(series: Series) -> set[str]:
+    with _lock:
+        cached = _columns.get(series.trino)
+        if cached is not None:
+            return cached
+    rows = query(
+        f"""
+        select column_name
+        from {CATALOG}.information_schema.columns
+        where table_schema = ? and table_name = ?
+        """,
+        [SCHEMA, series.trino],
+    )
+    found = {row["column_name"] for row in rows}
+    with _lock:
+        _columns[series.trino] = found
+    return found
+
+
+def clear_column_cache() -> None:
+    with _lock:
+        _columns.clear()
+
+
+def source_clause(series: Series, source: str, alias: str, columns: set[str]) -> str:
+    if source not in SOURCE_FLOOR:
+        raise ValueError("Источник должен быть 1С или АСУФП.")
+    floor = SOURCE_FLOOR[source]
+    date_sql = f"date({alias}.{series.date_column})"
+    if "source_system" in columns:
+        label = SOURCE_LABEL[source].replace("'", "")
+        return f"{alias}.source_system = '{label}' and {date_sql} >= date '{floor}'"
+    if source == "asufp":
+        return f"{date_sql} >= date '{floor}' and {date_sql} < date '2025-09-01'"
+    return f"{date_sql} >= date '{floor}'"
+
+
+def source_mode(columns: set[str]) -> str:
+    return "column" if "source_system" in columns else "date"
+
+
+def bounds(series: Series, source: str) -> dict:
+    columns = table_columns(series)
+    clause = source_clause(series, source, "t", columns)
+    rows = query(
+        f"""
+        select min(date(t.{series.date_column})) as min_date,
+               max(date(t.{series.date_column})) as max_date
+        from {CATALOG}.{SCHEMA}.{series.trino} as t
+        where {clause}
+        """
+    )
+    row = rows[0] if rows else {}
+    floor = SOURCE_FLOOR[source]
+    min_date = row.get("min_date") or floor
+    if str(min_date) < floor:
+        min_date = floor
+    return {
+        "min_date": str(min_date)[:10],
+        "max_date": None if row.get("max_date") is None else str(row["max_date"])[:10],
+        "source_mode": source_mode(columns),
+        "floor": floor,
+    }
+
+
+def search_nomenclature(series: Series, source: str, text: str) -> list[dict]:
+    if not series.nomenclature:
+        return []
+    columns = table_columns(series)
+    clause = source_clause(series, source, "t", columns)
+    needle = text.strip().lower()
+    params: list = []
+    extra = ""
+    if needle:
+        extra = f" and lower(cast(t.{series.nomenclature} as varchar)) like ?"
+        params.append(f"%{needle}%")
+    rows = query(
+        f"""
+        select cast(t.{series.nomenclature} as varchar) as name, count(*) as rows
+        from {CATALOG}.{SCHEMA}.{series.trino} as t
+        where {clause} and t.{series.nomenclature} is not null {extra}
+        group by 1
+        order by rows desc, name
+        limit 20
+        """,
+        params,
+    )
+    return [{"name": row["name"], "rows": int(row["rows"])} for row in rows if row.get("name")]
+
+
+def monthly(series: Series, source: str, nomenclature: str | None) -> list[dict]:
+    if not series.forecast or series.qty is None or series.price is None:
+        raise ValueError("По этой таблице прогноз не строится.")
+    columns = table_columns(series)
+    fact = source_clause(series, source, "r", columns)
+    rates = source_clause(SERIES["rates"], source, "e", table_columns(SERIES["rates"]))
+    params: list = []
+    name_sql = ""
+    if nomenclature:
+        name_sql = " and r.nomenclature = ?"
+        params.append(nomenclature)
+    rows = query(
+        f"""
+        with rates as (
+            select
+                e.currency,
+                date(e.course_date) as course_date,
+                max(try_cast(e.course_per_unit as decimal(18, 8))) as course_per_unit
+            from {CATALOG}.{SCHEMA}.exchange_rates as e
+            where {rates}
+            group by 1, 2
+        ),
+        lines as (
+            select
+                date_trunc('month', r.{series.date_column}) as month,
+                try_cast(r.{series.qty} as decimal(18, 3)) as qty,
+                try_cast(r.{series.price} as decimal(18, 4)) as price,
+                case
+                    when r.currency = 'BYN' then cast(1 as decimal(18, 8))
+                    else rates.course_per_unit
+                end as rate
+            from {CATALOG}.{SCHEMA}.{series.trino} as r
+            left join rates
+                on r.currency <> 'BYN'
+                and date(r.{series.date_column}) = rates.course_date
+                and r.currency = rates.currency
+            where {fact}{name_sql}
+        )
+        select
+            cast(month as date) as month,
+            cast(sum(qty) as double) as qty,
+            cast(sum(price * qty * rate) as double) as total_byn
+        from lines
+        where qty is not null and price is not null and rate is not null
+        group by 1
+        order by 1
+        """,
+        params,
+    )
+    return rows
+
+
+def run_select(sql: str) -> dict:
+    rows = query(sql)
+    if not rows:
+        return {"columns": [], "rows": []}
+    return {"columns": list(rows[0].keys()), "rows": rows}
+
+
+def literal_source(series: Series, source: str, columns: set[str]) -> str:
+    if "source_system" in columns:
+        return f"cast(t.source_system as varchar) as source"
+    return f"'{SOURCE_LABEL[source]}' as source"
+
+
+def preview_with_source(series: Series, source: str, start: date, end: date, keys: list[str]) -> dict:
+    columns = table_columns(series)
+    selected_keys = keys or [item.key for item in series.columns]
+    known = {item.key: item for item in series.columns}
+    parts = []
+    headers = []
+    for key in selected_keys:
+        column = known.get(key)
+        if column is None:
+            raise ValueError(f"Колонка «{key}» в этой таблице недоступна.")
+        headers.append({"key": column.key, "label": column.label})
+        if column.key == "source":
+            parts.append(literal_source(series, source, columns))
+        elif column.key not in columns:
+            raise ValueError(f"В DWH нет колонки {column.key}.")
+        else:
+            parts.append(f"t.{column.key} as {column.key}")
+    clause = source_clause(series, source, "t", columns)
+    start_sql, end_sql = _dates(start, end)
+    rows = query(
+        f"""
+        select {", ".join(parts)}
+        from {CATALOG}.{SCHEMA}.{series.trino} as t
+        where {clause}
+          and date(t.{series.date_column}) >= date '{start_sql}'
+          and date(t.{series.date_column}) <= date '{end_sql}'
+        order by t.{series.date_column} desc
+        limit 100
+        """
+    )
+    return {"columns": headers, "rows": rows, "source_mode": source_mode(columns)}
+
+
+def _dates(start: date, end: date) -> tuple[str, str]:
+    if end < start:
+        raise ValueError("Конец периода раньше начала.")
+    return start.isoformat(), end.isoformat()
+
+
+def _jsonable(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value
