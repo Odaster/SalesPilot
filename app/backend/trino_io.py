@@ -11,7 +11,7 @@ from threading import Lock
 from trino.dbapi import connect
 from trino.exceptions import TrinoUserError
 
-from catalog import SOURCE_FLOOR, SOURCE_LABEL, SERIES, Series
+from catalog import SOURCE_CODES, SOURCE_FLOOR, SOURCE_LABEL, SERIES, Series
 
 HOST = os.environ.get("TRINO_HOST", "trino")
 PORT = int(os.environ.get("TRINO_PORT", "8080"))
@@ -94,8 +94,8 @@ def source_clause(series: Series, source: str, alias: str, columns: set[str]) ->
     floor = SOURCE_FLOOR[source]
     date_sql = f"date({alias}.{series.date_column})"
     if "source_system" in columns:
-        label = SOURCE_LABEL[source].replace("'", "")
-        return f"{alias}.source_system = '{label}' and {date_sql} >= date '{floor}'"
+        codes = ", ".join(f"'{code}'" for code in SOURCE_CODES[source])
+        return f"{alias}.source_system in ({codes}) and {date_sql} >= date '{floor}'"
     if source == "asufp":
         return f"{date_sql} >= date '{floor}' and {date_sql} < date '2025-09-01'"
     return f"{date_sql} >= date '{floor}'"
@@ -232,10 +232,9 @@ def preview_with_source(series: Series, source: str, start: date, end: date, key
         headers.append({"key": column.key, "label": column.label})
         if column.key == "source":
             parts.append(literal_source(series, source, columns))
-        elif column.key not in columns:
-            raise ValueError(f"В DWH нет колонки {column.key}.")
         else:
-            parts.append(f"t.{column.key} as {column.key}")
+            physical = _physical_column(column.key, columns)
+            parts.append(f"t.{physical} as {column.key}")
     clause = source_clause(series, source, "t", columns)
     start_sql, end_sql = _dates(start, end)
     rows = query(
@@ -246,10 +245,82 @@ def preview_with_source(series: Series, source: str, start: date, end: date, key
           and date(t.{series.date_column}) >= date '{start_sql}'
           and date(t.{series.date_column}) <= date '{end_sql}'
         order by t.{series.date_column} desc
-        limit 100
+        limit 500
         """
     )
     return {"columns": headers, "rows": rows, "source_mode": source_mode(columns)}
+
+
+COLUMN_ALIASES = {
+    "country_of_execution": "country_of_execition",
+    "country_of_execition": "country_of_execution",
+}
+
+
+def _physical_column(key: str, columns: set[str]) -> str:
+    if key in columns:
+        return key
+    alternate = COLUMN_ALIASES.get(key)
+    if alternate and alternate in columns:
+        return alternate
+    raise ValueError(f"В DWH нет колонки {key}.")
+
+
+def document_rows(series: Series, source: str, start: date, end: date, nomenclature: str | None, limit: int = 250000) -> dict:
+    """Строки документов за период. На них учатся регрессии из Final.py."""
+    if series.qty is None or series.price is None:
+        raise ValueError("По этой таблице строки для обучения не собираются.")
+    columns = table_columns(series)
+    fact = source_clause(series, source, "r", columns)
+    rates = source_clause(SERIES["rates"], source, "e", table_columns(SERIES["rates"]))
+    start_sql, end_sql = _dates(start, end)
+    country = "cast(null as varchar)"
+    for name in ("country_of_execution", "country_of_execition"):
+        if name in columns:
+            country = f"cast(r.{name} as varchar)"
+            break
+    params: list = []
+    name_sql = ""
+    if nomenclature and series.nomenclature and series.nomenclature in columns:
+        name_sql = f" and r.{series.nomenclature} = ?"
+        params.append(nomenclature)
+    rows = query(
+        f"""
+        with rates as (
+            select
+                e.currency,
+                date(e.course_date) as course_date,
+                max(try_cast(e.course_per_unit as double)) as course_per_unit
+            from {CATALOG}.{SCHEMA}.exchange_rates as e
+            where {rates}
+            group by 1, 2
+        )
+        select
+            cast(r.{series.date_column} as date) as doc_date,
+            year(r.{series.date_column}) as year,
+            month(r.{series.date_column}) as month,
+            try_cast(r.code_gp as integer) as code_gp,
+            cast(r.currency as varchar) as currency,
+            {country} as country,
+            try_cast(r.{series.qty} as double) as qty,
+            try_cast(r.{series.price} as double) * try_cast(r.{series.qty} as double) *
+                case
+                    when r.currency = 'BYN' then 1.0
+                    else rates.course_per_unit
+                end as line_byn
+        from {CATALOG}.{SCHEMA}.{series.trino} as r
+        left join rates
+            on r.currency <> 'BYN'
+            and date(r.{series.date_column}) = rates.course_date
+            and r.currency = rates.currency
+        where {fact}{name_sql}
+          and date(r.{series.date_column}) >= date '{start_sql}'
+          and date(r.{series.date_column}) <= date '{end_sql}'
+        limit {int(limit)}
+        """,
+        params,
+    )
+    return {"rows": rows, "truncated": len(rows) >= limit, "source_mode": source_mode(columns)}
 
 
 def _dates(start: date, end: date) -> tuple[str, str]:

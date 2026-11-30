@@ -14,6 +14,7 @@ const SERIES = [
 export function OverviewPage({ selection, setSelection }: { selection: Selection; setSelection: (value: Selection) => void }) {
   const [rows, setRows] = useState<Summary[] | null>(null);
   const [error, setError] = useState("");
+  const [focus, setFocus] = useState(0);
 
   useEffect(() => {
     const params = new URLSearchParams({
@@ -36,7 +37,7 @@ export function OverviewPage({ selection, setSelection }: { selection: Selection
       <div className="row" style={{ justifyContent: "space-between" }}>
         <h2>Сводка для планёрки</h2>
         <div className="row">
-          {([3, 6, 12] as const).map((months) => (
+          {([6, 12] as const).map((months) => (
             <button
               key={months}
               type="button"
@@ -48,6 +49,10 @@ export function OverviewPage({ selection, setSelection }: { selection: Selection
           ))}
         </div>
       </div>
+      <label className="field">
+        <span className="small">Модель прогноза</span>
+        <ModelSelect value={selection.model} onChange={(model) => setSelection({ ...selection, model })} />
+      </label>
       <p>
         Все три ряда. У каждой таблицы свой источник. Период прогноза {formatRu(selection.forecastStart)} — {formatRu(selection.forecastEnd)} задаётся на вкладке «Прогноз».
       </p>
@@ -76,6 +81,7 @@ export function OverviewPage({ selection, setSelection }: { selection: Selection
                 name="Сумма, тыс. BYN"
                 values={rows.map((row) => row.forecast_sum / 1000)}
                 unit="тыс. BYN"
+                onSelect={setFocus}
               />
               <p className="small">Ось X: ряд. Ось Y: сумма прогноза, тыс. BYN.</p>
             </div>
@@ -86,10 +92,12 @@ export function OverviewPage({ selection, setSelection }: { selection: Selection
                 name="Количество, тыс. ед."
                 values={rows.map((row) => row.forecast_qty / 1000)}
                 unit="тыс. ед."
+                onSelect={setFocus}
               />
               <p className="small">Ось X: ряд. Ось Y: количество прогноза, тыс. единиц.</p>
             </div>
           </div>
+          {rows[focus] && <SeriesZoom row={rows[focus]} months={selection.factMonths} />}
           <h3>Источник каждой таблицы</h3>
           <DataTable
             headers={["Ряд", "Источник", "Факт, сумма", "Факт, количество", "Прогноз, сумма", "Прогноз, количество"]}
@@ -182,15 +190,7 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
         </label>
         <label className="field">
           <span className="small">Модель</span>
-          <select value={selection.model} onChange={(event) => setSelection({ ...selection, model: event.target.value })}>
-            <option value="linear">Линейная регрессия</option>
-            <option value="forest">Случайный лес</option>
-            <option value="gbr">Градиентный бустинг</option>
-            <option value="mlp">Нейросеть</option>
-            <option value="holt">Хольт–Уинтерс</option>
-            <option value="boost">Бустинг по номеру месяца</option>
-            <option value="naive">Сезонный наивный</option>
-          </select>
+          <ModelSelect value={selection.model} onChange={(model) => setSelection({ ...selection, model })} />
         </label>
       </div>
       <label className="field">
@@ -231,6 +231,7 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
             <div className="stack">
               <h3>Сумма, {result.nomenclature}</h3>
               <LineChart
+                zoom
                 categories={axisLabels(result.sum_points.map((point) => point.month))}
                 name="Сумма, тыс. BYN"
                 values={result.sum_points.map((point) => point.value / 1000)}
@@ -241,6 +242,7 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
             <div className="stack">
               <h3>Количество, {result.nomenclature}</h3>
               <LineChart
+                zoom
                 categories={axisLabels(result.qty_points.map((point) => point.month))}
                 name="Количество, тыс. ед."
                 values={result.qty_points.map((point) => point.value / 1000)}
@@ -250,7 +252,7 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
             </div>
           </div>
           <p>
-            {result.nomenclature}, {result.label.toLowerCase()}, {SOURCE_LABEL[source]}, {modelLabel(selection.model)}, {formatRu(result.forecast_start)} — {formatRu(result.forecast_end)}: сумма {compact(result.forecast_sum)} BYN, количество {compact(result.forecast_qty)}. На отложенных трёх месяцах сумма: MAPE {percent(result.mape_sum)}, MAE {metric(result.mae_sum)}, RMSE {metric(result.rmse_sum)}, R² {metric(result.r2_sum, 3)}. Количество: MAPE {percent(result.mape_qty)}, MAE {metric(result.mae_qty)}, RMSE {metric(result.rmse_qty)}, R² {metric(result.r2_qty, 3)}.
+            {result.nomenclature}, {result.label.toLowerCase()}, {SOURCE_LABEL[source]}, {modelLabel(selection.model)}, {formatRu(result.forecast_start)} — {formatRu(result.forecast_end)}: сумма {compact(result.forecast_sum)} BYN, количество {compact(result.forecast_qty)}. На отложенных трёх месяцах сумма: MAPE {percent(result.mape_sum)}, MAE {metric(result.mae_sum)}, RMSE {metric(result.rmse_sum)}, R² {metric(result.r2_sum, 3)}. Количество: MAPE {percent(result.mape_qty)}, MAE {metric(result.mae_qty)}, RMSE {metric(result.rmse_qty)}, R² {metric(result.r2_qty, 3)}. {scoreNote(result.history_months, result.r2_sum, result.r2_qty)}
           </p>
         </>
       )}
@@ -319,6 +321,12 @@ export function DataPage({
           ["1С", "1 сентября 2025", "Те же таблицы отдельным источником"],
         ]}
       />
+      <div className={`source-banner ${source}`}>
+        <strong>{source === "asufp" ? "Открыт источник АСУФП" : "Открыт источник 1С"}</strong>
+        {source === "asufp"
+          ? "В таблице только строки с кодом ASYFP. Документы 1С в эту выборку не попадают."
+          : "В таблице только строки с кодом 1C. Документы АСУФП в эту выборку не попадают."}
+      </div>
       <div className="row">
         <label className="field">
           <span className="small">Таблица</span>
@@ -382,10 +390,13 @@ export function DataPage({
       {error && <div className="callout warn">{error}</div>}
       {sales && <button type="button" className="btn primary" onClick={load}>Показать</button>}
       {preview && (
-        <DataTable
-          headers={preview.columns.map((column) => column.label)}
-          rows={preview.rows.map((row) => preview.columns.map((column) => cell(row[column.key])))}
-        />
+        <>
+          <p className="small">Показано {preview.rows.length} строк, не больше 500. Таблица крутится вниз и вправо, шапка остаётся на месте.</p>
+          <DataTable
+            headers={preview.columns.map((column) => column.label)}
+            rows={preview.rows.map((row) => preview.columns.map((column) => cell(row[column.key])))}
+          />
+        </>
       )}
     </div>
   );
@@ -440,12 +451,27 @@ type TrainRun = {
   r2_qty: number | null;
 };
 
+type TrainResult = TrainRun & {
+  runs: TrainRun[];
+  trained_on: "rows" | "months";
+  history_months: number;
+  document_rows: number | null;
+  truncated: boolean;
+  learn_rows: number | null;
+  test_rows: number | null;
+  learn_start: string | null;
+  learn_end: string | null;
+  test_start: string | null;
+  test_end: string | null;
+};
+
 export function TrainPage({ selection, setSelection }: { selection: Selection; setSelection: (value: Selection) => void }) {
   const [table, setTable] = useState<(typeof SERIES)[number]["key"]>("sales");
   const [bounds, setBounds] = useState<Bounds | null>(null);
   const [runs, setRuns] = useState<TrainRun[]>([]);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
   const source = selection.sources[table];
 
   useEffect(() => {
@@ -461,24 +487,34 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
   async function train() {
     setError("");
     setNote("");
+    setBusy(true);
     try {
-      const body = await api<TrainRun & { runs: TrainRun[] }>("/api/train", {
+      const body = await api<TrainResult>("/api/train", {
         method: "POST",
-        body: JSON.stringify({ table, source, model: selection.model, nomenclature: selection.nomenclature || null }),
+        body: JSON.stringify({
+          table,
+          source,
+          model: selection.model,
+          nomenclature: selection.nomenclature || null,
+          start: selection.trainStart,
+          end: selection.trainEnd,
+        }),
       });
       setRuns(body.runs);
-      setNote(
-        `Обучение завершено. Сумма: MAPE ${percent(body.mape_sum)}, MAE ${metric(body.mae_sum)}, RMSE ${metric(body.rmse_sum)}, R² ${metric(body.r2_sum, 3)}. Количество: MAPE ${percent(body.mape_qty)}, MAE ${metric(body.mae_qty)}, RMSE ${metric(body.rmse_qty)}, R² ${metric(body.r2_qty, 3)}.`,
-      );
+      setNote(trainNote(body));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Обучение не выполнено");
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
     <div className="stack">
       <h2>Обучение и настройка модели</h2>
-      <p className="muted">На выбранный ряд и один источник учатся две величины: сумма в BYN и количество. Курсы в обучение не подаются.</p>
+      <p className="muted">
+        Период ниже — это окно данных. Линейная регрессия, лес, бустинг и нейросеть учатся на каждой строке документа внутри окна: Learn — все месяцы, кроме трёх последних, Test — эти три месяца. Хольт, бустинг по номеру месяца и наивный прогноз считают месячные итоги того же окна, потому что это модели временного ряда, а не строк.
+      </p>
       <div className="row">
         <label className="field">
           <span className="small">Ряд</span>
@@ -498,24 +534,30 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
         </label>
         <label className="field">
           <span className="small">Модель</span>
-          <select value={selection.model} onChange={(event) => setSelection({ ...selection, model: event.target.value })}>
-            <option value="linear">Линейная регрессия</option>
-            <option value="forest">Случайный лес</option>
-            <option value="gbr">Градиентный бустинг</option>
-            <option value="mlp">Нейросеть</option>
-            <option value="holt">Хольт–Уинтерс</option>
-            <option value="boost">Бустинг по номеру месяца</option>
-            <option value="naive">Сезонный наивный</option>
-          </select>
+          <ModelSelect value={selection.model} onChange={(model) => setSelection({ ...selection, model })} />
         </label>
       </div>
-      <PeriodPicker
-        start={selection.forecastStart}
-        end={selection.forecastEnd}
-        min={bounds?.min_date || "2018-01-01"}
-        onChange={(start, end) => setSelection({ ...selection, forecastStart: start, forecastEnd: end })}
-      />
-      <button type="button" className="btn primary" onClick={train}>Обучить сумму и количество</button>
+      <div className="field">
+        <span className="small">Период данных для обучения</span>
+        <PeriodPicker
+          start={selection.trainStart}
+          end={selection.trainEnd}
+          min={bounds?.min_date || "2018-01-01"}
+          onChange={(start, end) => setSelection({ ...selection, trainStart: start, trainEnd: end })}
+        />
+      </div>
+      {bounds?.max_date && (
+        <button
+          type="button"
+          className="btn"
+          onClick={() => setSelection({ ...selection, trainStart: bounds.min_date, trainEnd: bounds.max_date || bounds.min_date })}
+        >
+          Весь доступный период источника
+        </button>
+      )}
+      <button type="button" className="btn primary" disabled={busy} onClick={train}>
+        {busy ? "Идёт обучение…" : "Обучить сумму и количество"}
+      </button>
       {note && <div className="callout">{note}</div>}
       {error && <div className="callout warn">{error}</div>}
       <DataTable
@@ -534,7 +576,9 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
           metric(run.r2_qty, 3),
         ])}
       />
-      <p className="small">Метрики считаются на последних трёх месяцах факта, которые модель не видела. Числа масштабируются, как в Final.py. На ряде короче 80 месяцев у леса меньше порог листа, иначе он предсказывает только среднее.</p>
+      <p className="small">
+        MAPE, MAE и RMSE не бывают отрицательными. Отрицательным бывает R²: тогда модель на Test хуже, чем просто среднее по Test. На ряде короче двух лет процент ошибки на трёх точках легко оказывается около 10% и не показывает реальную точность. Лес на коротком ряде снижает порог листа, иначе он предсказывает только среднее.
+      </p>
     </div>
   );
 }
@@ -651,6 +695,57 @@ function DataTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
 
 function labelOf(key: string): string {
   return SERIES.find((item) => item.key === key)?.label || key;
+}
+
+function SeriesZoom({ row, months }: { row: Summary; months: number }) {
+  const sums = row.sum_series?.length ? row.sum_series : row.sum_points;
+  const qty = row.qty_series?.length ? row.qty_series : row.qty_points;
+  return (
+    <div className="stack">
+      <h3>{row.label}: факт {months} месяцев и прогноз</h3>
+      <p className="small">Колёсико и ползунок приближают участок. Кнопка лупы на графике выделяет прямоугольник. «Весь ряд» возвращает масштаб.</p>
+      <div className="grid-2">
+        <LineChart zoom tall categories={axisLabels(sums.map((point) => point.month))} name="Сумма, тыс. BYN" values={sums.map((point) => point.value / 1000)} unit="тыс. BYN" />
+        <LineChart zoom tall categories={axisLabels(qty.map((point) => point.month))} name="Количество, тыс. ед." values={qty.map((point) => point.value / 1000)} unit="тыс. ед." />
+      </div>
+    </div>
+  );
+}
+
+function ModelSelect({ value, onChange }: { value: string; onChange: (model: string) => void }) {
+  return (
+    <select value={value} onChange={(event) => onChange(event.target.value)}>
+      <option value="linear">Линейная регрессия</option>
+      <option value="forest">Случайный лес</option>
+      <option value="gbr">Градиентный бустинг</option>
+      <option value="mlp">Нейросеть</option>
+      <option value="holt">Хольт–Уинтерс</option>
+      <option value="boost">Бустинг по номеру месяца</option>
+      <option value="naive">Сезонный наивный</option>
+    </select>
+  );
+}
+
+function scoreNote(months: number | undefined, r2Sum: number | null, r2Qty: number | null): string {
+  const parts = [];
+  if (months !== undefined && months < 24) {
+    parts.push(`В ряде ${months} мес. На таком коротком ряде MAPE около 10% на трёх проверочных точках не является реальной точностью.`);
+  }
+  if ((r2Sum !== null && r2Sum < 0) || (r2Qty !== null && r2Qty < 0)) {
+    parts.push("Отрицательный R² значит, что на проверке модель хуже среднего значения.");
+  }
+  return parts.join(" ");
+}
+
+function trainNote(body: TrainResult): string {
+  const metrics = `Сумма: MAPE ${percent(body.mape_sum)}, MAE ${metric(body.mae_sum)}, RMSE ${metric(body.rmse_sum)}, R² ${metric(body.r2_sum, 3)}. Количество: MAPE ${percent(body.mape_qty)}, MAE ${metric(body.mae_qty)}, RMSE ${metric(body.rmse_qty)}, R² ${metric(body.r2_qty, 3)}.`;
+  const window = body.learn_start && body.test_end
+    ? ` Learn ${formatRu(body.learn_start)} — ${formatRu(body.learn_end || body.learn_start)}, Test ${formatRu(body.test_start || body.test_end)} — ${formatRu(body.test_end)}.`
+    : "";
+  const size = body.trained_on === "rows"
+    ? ` Обучено на ${body.document_rows ?? 0} строках документов${body.truncated ? ", выборка обрезана на 250000 строк" : ""}. Learn ${body.learn_rows ?? 0} строк, Test ${body.test_rows ?? 0} строк.`
+    : ` Модель временного ряда обучена на ${body.history_months} месячных итогах, не на строках документов. Поэтому это занимает секунду.`;
+  return `Обучение завершено.${window}${size} ${metrics} ${scoreNote(body.history_months, body.r2_sum, body.r2_qty)}`;
 }
 
 function modelLabel(model: string): string {

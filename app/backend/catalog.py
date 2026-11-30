@@ -43,7 +43,7 @@ SALES = Series(
         _col("date", "Дата"),
         _col("code_gp", "Код ГП"),
         _col("nomenclature", "Номенклатура"),
-        _col("country_of_execition", "Страна исполнения"),
+        _col("country_of_execution", "Страна исполнения"),
         _col("currency", "Валюта"),
         _col("amount_in_units", "Количество"),
         _col("price_per_package", "Цена упаковки"),
@@ -125,6 +125,11 @@ SERIES = {
 FORECAST_SERIES = (SALES.key, REQUESTS.key, PRODUCTION.key)
 SOURCE_FLOOR = {"asufp": "2018-01-01", "onec": "2025-09-01"}
 SOURCE_LABEL = {"asufp": "АСУФП", "onec": "1С"}
+# Коды, которые пишут загрузчики load_*_dwh.py в колонку source_system.
+SOURCE_CODES = {
+    "asufp": ("ASYFP", "ASUFP", "АСУФП"),
+    "onec": ("1C", "1С"),
+}
 ROLES = ("sales", "admin", "superadmin")
 ROLE_LABEL = {
     "sales": "Отдел продаж",

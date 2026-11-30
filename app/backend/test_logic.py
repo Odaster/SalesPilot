@@ -2,8 +2,11 @@ from datetime import date
 
 import pytest
 
-from forecast_engine import forecast_window, mape, project
+from catalog import SALES
+from domain_auth import DomainError, authenticate, is_test_login, normalize_login
+from forecast_engine import forecast_window, mape, project, train_documents
 from sql_guard import guard_select
+from trino_io import source_clause
 
 
 def test_select_gets_a_limit():
@@ -49,6 +52,50 @@ def test_linear_model_scores_the_holdout():
     assert len(points) == 2
     assert score["rmse"] is not None
     assert score["r2"] is not None
+
+
+def test_source_clause_uses_loader_codes():
+    asufp = source_clause(SALES, "asufp", "t", {"source_system", "date"})
+    onec = source_clause(SALES, "onec", "t", {"source_system", "date"})
+    assert "ASYFP" in asufp
+    assert "АСУФП" in asufp
+    assert "'1C'" in onec
+    assert "ASYFP" not in onec
+
+
+def test_document_training_keeps_last_three_months_for_test():
+    rows = []
+    for month in range(1, 9):
+        for index in range(3):
+            rows.append(
+                {
+                    "doc_date": date(2024, month, index + 1).isoformat(),
+                    "year": 2024,
+                    "month": month,
+                    "code_gp": index + 1,
+                    "currency": "BYN",
+                    "country": "BY",
+                    "line_byn": 100 + month * 10 + index,
+                    "qty": 5 + index,
+                }
+            )
+    score = train_documents(rows, "linear", "line_byn")
+    assert score["learn_rows"] == 15
+    assert score["test_rows"] == 9
+    assert score["learn_start"] == "2024-01-01"
+    assert score["test_start"] == "2024-06-01"
+    assert score["mae"] is not None
+
+
+def test_domain_password_is_required_before_any_lookup():
+    with pytest.raises(DomainError):
+        authenticate("user@company.local", "")
+
+
+def test_domain_login_keeps_test_accounts():
+    assert normalize_login("COMPANY\\Owner") == "owner@company"
+    assert is_test_login("owner@company.local")
+    assert not is_test_login("owner@company")
 
 
 def test_long_period_is_rejected():
