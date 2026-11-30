@@ -7,13 +7,17 @@ export function LineChart({
   name,
   values,
   unit,
+  zoom = false,
+  tall = false,
 }: {
   categories: string[];
   name: string;
   values: number[];
   unit: string;
+  zoom?: boolean;
+  tall?: boolean;
 }) {
-  return <Chart kind="line" categories={categories} name={name} values={values} unit={unit} />;
+  return <Chart kind="line" categories={categories} name={name} values={values} unit={unit} zoom={zoom} tall={tall} />;
 }
 
 export function BarChart({
@@ -21,13 +25,15 @@ export function BarChart({
   name,
   values,
   unit,
+  onSelect,
 }: {
   categories: string[];
   name: string;
   values: number[];
   unit: string;
+  onSelect?: (index: number) => void;
 }) {
-  return <Chart kind="bar" categories={categories} name={name} values={values} unit={unit} />;
+  return <Chart kind="bar" categories={categories} name={name} values={values} unit={unit} onSelect={onSelect} />;
 }
 
 function Chart({
@@ -36,12 +42,18 @@ function Chart({
   name,
   values,
   unit,
+  zoom = false,
+  tall = false,
+  onSelect,
 }: {
   kind: "line" | "bar";
   categories: string[];
   name: string;
   values: number[];
   unit: string;
+  zoom?: boolean;
+  tall?: boolean;
+  onSelect?: (index: number) => void;
 }) {
   const node = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -52,25 +64,39 @@ function Chart({
       type: kind,
       data: values,
       smooth: kind === "line",
-      showSymbol: values.length <= 12,
+      showSymbol: values.length <= 18,
     };
     chart.setOption({
       color: ["#1d4e89"],
       tooltip: { trigger: "axis", valueFormatter: (value: number) => `${formatNumber(value)} ${unit}` },
       legend: { bottom: 0, textStyle: { color: "#5c6570" } },
-      grid: { left: 48, right: 16, top: 16, bottom: 48 },
-      xAxis: { type: "category", name: "Месяц", data: categories, axisLabel: { color: "#5c6570" } },
+      toolbox: zoom
+        ? { right: 8, feature: { dataZoom: { yAxisIndex: "none", title: { zoom: "Приблизить", back: "Назад" } }, restore: { title: "Весь ряд" } } }
+        : undefined,
+      dataZoom: zoom
+        ? [
+            { type: "inside", xAxisIndex: 0 },
+            { type: "slider", xAxisIndex: 0, height: 18, bottom: 28 },
+          ]
+        : undefined,
+      grid: { left: 56, right: 16, top: zoom ? 36 : 16, bottom: zoom ? 78 : 48 },
+      xAxis: { type: "category", name: kind === "bar" ? "Ряд" : "Месяц", data: categories, axisLabel: { color: "#5c6570" } },
       yAxis: { type: "value", name: unit, axisLabel: { color: "#5c6570" }, nameTextStyle: { color: "#5c6570" } },
       series: [series],
     });
+    if (onSelect) {
+      chart.on("click", (params) => {
+        if (typeof params.dataIndex === "number") onSelect(params.dataIndex);
+      });
+    }
     const onResize = () => chart.resize();
     window.addEventListener("resize", onResize);
     return () => {
       window.removeEventListener("resize", onResize);
       chart.dispose();
     };
-  }, [categories, kind, name, unit, values]);
-  return <div className="chart" ref={node} />;
+  }, [categories, kind, name, onSelect, unit, values, zoom]);
+  return <div className={tall ? "chart chart-tall" : "chart"} ref={node} />;
 }
 
 function formatNumber(value: number): string {

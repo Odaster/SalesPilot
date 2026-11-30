@@ -73,6 +73,9 @@ export type Summary = {
   r2_qty: number | null;
   forecast_start: string;
   forecast_end: string;
+  history_months?: number;
+  sum_series?: Point[];
+  qty_series?: Point[];
   empty: boolean;
   nomenclature?: string;
   model?: string;

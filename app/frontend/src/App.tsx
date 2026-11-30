@@ -29,7 +29,9 @@ export type Selection = {
   sources: Record<"sales" | "requests" | "production" | "rates", Source>;
   forecastStart: string;
   forecastEnd: string;
-  factMonths: 3 | 6 | 12;
+  factMonths: 6 | 12;
+  trainStart: string;
+  trainEnd: string;
   nomenclature: string;
   model: string;
 };
@@ -39,6 +41,8 @@ const DEFAULT_SELECTION: Selection = {
   forecastStart: "2026-12-01",
   forecastEnd: "2027-02-28",
   factMonths: 6,
+  trainStart: "2018-01-01",
+  trainEnd: "2026-11-30",
   nomenclature: "",
   model: "holt",
 };
@@ -79,7 +83,7 @@ export default function App() {
       </div>
       <div className="callout">
         <strong>{user.login}</strong>
-        {user.role_label}. Пароль проверяет домен компании. Роль хранится в PostgreSQL, контейнер salespilot-postgres. В этой локальной сборке вход открыт активной учётной записи из базы, без пароля.
+        {user.role_label}. Доменный пароль проверяет Active Directory. Роль хранится в PostgreSQL, контейнер salespilot-postgres. Четыре тестовые учётные записи входят без пароля.
       </div>
       <div className="row">
         <button type="button" className="btn" onClick={async () => { await api("/api/logout", { method: "POST" }); setUser(null); setMeta(null); }}>
@@ -109,13 +113,15 @@ export default function App() {
 
 function Login({ onSuccess }: { onSuccess: (meta: Meta) => void }) {
   const [login, setLogin] = useState("owner@company.local");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const testAccount = ACCOUNTS.includes(login);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
     try {
-      await api("/api/login", { method: "POST", body: JSON.stringify({ login }) });
+      await api("/api/login", { method: "POST", body: JSON.stringify({ login, password }) });
       onSuccess(await api<Meta>("/api/meta"));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось войти");
@@ -127,11 +133,15 @@ function Login({ onSuccess }: { onSuccess: (meta: Meta) => void }) {
       <form className="login-card stack" onSubmit={submit}>
         <h1>SalesPilot</h1>
         <p className="muted">
-          Вход по доменной учётной записи. Пароль в SalesPilot не хранится. Локально достаточно логина, который суперадмин включил в базе salespilot.
+          Доменный вход: приложение передаёт логин и пароль в Active Directory и забирает оттуда имя учётной записи. Пароль в SalesPilot не хранится. Роль должна быть заранее выдана суперадмином. Четыре тестовые учётные записи ниже входят без пароля.
         </p>
         <label className="field">
           <span className="small">Учётная запись</span>
           <input value={login} onChange={(event) => setLogin(event.target.value)} placeholder="user@company.local" />
+        </label>
+        <label className="field">
+          <span className="small">Пароль Active Directory</span>
+          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder={testAccount ? "Для тестовой учётной записи не нужен" : "Пароль домена"} autoComplete="current-password" />
         </label>
         <div className="row">
           {ACCOUNTS.map((account) => (
@@ -153,7 +163,8 @@ function loadSelection(): Selection {
     if (!raw) return DEFAULT_SELECTION;
     const parsed = JSON.parse(raw) as Selection;
     if (!parsed.sources || !parsed.forecastStart) return DEFAULT_SELECTION;
-    return { ...DEFAULT_SELECTION, ...parsed, sources: { ...DEFAULT_SELECTION.sources, ...parsed.sources } };
+    const factMonths = parsed.factMonths === 12 ? 12 : 6;
+    return { ...DEFAULT_SELECTION, ...parsed, factMonths, sources: { ...DEFAULT_SELECTION.sources, ...parsed.sources } };
   } catch {
     return DEFAULT_SELECTION;
   }

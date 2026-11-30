@@ -68,10 +68,16 @@ textarea { min-height: 160px; resize: vertical; }
 .stat b { display: block; font-size: 22px; line-height: 28px; font-weight: 650; }
 .stat span { color: #5c6570; font-size: 12px; }
 
-.table-wrap { overflow: auto; border: 1px solid #d5dde6; border-radius: 8px; background: #fff; }
+.table-wrap { overflow: auto; max-height: 560px; border: 1px solid #d5dde6; border-radius: 8px; background: #fff; }
+.table-wrap table { width: max-content; min-width: 100%; border-collapse: collapse; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #e6ebf0; white-space: nowrap; }
 th { font-size: 12px; color: #5c6570; font-weight: 650; background: #fafbfc; }
+.table-wrap th { position: sticky; top: 0; z-index: 1; }
+.source-banner { border: 1px solid #d5dde6; border-left-width: 4px; border-radius: 8px; padding: 12px 14px; background: #fff; }
+.source-banner.asufp { border-left-color: #2f6f4e; background: #f3faf6; }
+.source-banner.onec { border-left-color: #1d4e89; background: #f3f7fc; }
+.source-banner strong { display: block; margin-bottom: 4px; }
 tr:last-child td { border-bottom: none; }
 td.num, th.num { text-align: right; }
 
@@ -117,8 +123,9 @@ td.num, th.num { text-align: right; }
 .days button.inside { background: #e7eef6; }
 .days button.outside { color: #8b949e; }
 
-.login-card { max-width: 460px; }
+.login-card { max-width: 520px; }
 .chart { height: 240px; }
+.chart-tall { height: 420px; }
 
 @media (max-width: 800px) {
   .work, .grid-2 { grid-template-columns: 1fr; }

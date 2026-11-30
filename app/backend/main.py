@@ -19,9 +19,18 @@ from catalog import (
     can_train,
     tables_for,
 )
-from forecast_engine import empty_score, forecast_window
+from domain_auth import DomainError, authenticate, is_test_login, normalize_login
+from forecast_engine import REGRESSION_MODELS, empty_score, forecast_window, train_documents
 from sql_guard import guard_select
-from trino_io import TrinoUnavailable, bounds, monthly, preview_with_source, run_select, search_nomenclature
+from trino_io import (
+    TrinoUnavailable,
+    bounds,
+    document_rows,
+    monthly,
+    preview_with_source,
+    run_select,
+    search_nomenclature,
+)
 
 app = FastAPI(title="SalesPilot", docs_url=None, redoc_url=None)
 SECRET = os.environ.get("SESSION_SECRET", "local-salespilot-session")
@@ -32,6 +41,7 @@ MAX_AGE = 60 * 60 * 12
 
 class LoginBody(BaseModel):
     login: str
+    password: str = ""
 
 
 class UserBody(BaseModel):
@@ -53,6 +63,8 @@ class TrainBody(BaseModel):
     source: str
     model: str
     nomenclature: str | None = None
+    start: date | None = None
+    end: date | None = None
 
 
 @app.on_event("startup")
@@ -78,8 +90,16 @@ def health():
 @app.post("/api/login")
 def login(body: LoginBody, response: Response):
     _db()
+    entered = normalize_login(body.login)
+    if is_test_login(entered):
+        login_name = entered
+    else:
+        try:
+            login_name = authenticate(body.login, body.password).login
+        except DomainError as exc:
+            raise HTTPException(401, str(exc)) from exc
     try:
-        login_name = db.valid_login(body.login)
+        login_name = db.valid_login(login_name)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     user = db.find_user(login_name)
@@ -184,8 +204,8 @@ def overview(
     sp_session: str | None = Cookie(default=None),
 ):
     _current(sp_session)
-    if fact_months not in (3, 6, 12):
-        raise HTTPException(400, "Окно факта: 3, 6 или 12 месяцев.")
+    if fact_months not in (6, 12):
+        raise HTTPException(400, "Окно факта: 6 или 12 месяцев.")
     chosen = {
         "sales": _source(sales_source),
         "requests": _source(requests_source),
@@ -223,8 +243,8 @@ def forecast(
         raise HTTPException(400, "По курсам валют прогноз не строится.")
     source = _source(source)
     model = _model(model)
-    if fact_months not in (3, 6, 12):
-        raise HTTPException(400, "Окно факта: 3, 6 или 12 месяцев.")
+    if fact_months not in (6, 12):
+        raise HTTPException(400, "Окно факта: 6 или 12 месяцев.")
     name = nomenclature.strip() or None
     history = _history(series, source, name)
     try:
@@ -262,17 +282,64 @@ def train(body: TrainBody, sp_session: str | None = Cookie(default=None)):
     source = _source(body.source)
     model = _model(body.model)
     name = (body.nomenclature or "").strip() or None
-    history = _history(series, source, name)
+    if body.start and body.end and body.end < body.start:
+        raise HTTPException(400, "Конец периода раньше начала.")
+    history = _clip_history(_history(series, source, name), body.start, body.end)
     sums = {date.fromisoformat(str(row["month"])[:10]): float(row["total_byn"] or 0) for row in history}
     qty = {date.fromisoformat(str(row["month"])[:10]): float(row["qty"] or 0) for row in history}
     if not sums:
-        raise HTTPException(400, "В выбранном источнике нет строк для обучения.")
-    last = max(sums)
-    start = date(last.year + (1 if last.month == 12 else 0), 1 if last.month == 12 else last.month + 1, 1)
-    end_month = start.month + 2
-    end = date(start.year + (end_month - 1) // 12, (end_month - 1) % 12 + 1, 1)
-    _, sum_score = forecast_window(sums, start, end, model)
-    _, qty_score = forecast_window(qty, start, end, model)
+        raise HTTPException(400, "В выбранном периоде нет строк для обучения.")
+    period_start = body.start or min(sums)
+    period_end = body.end or max(sums)
+    detail: dict = {
+        "trained_on": "months",
+        "history_months": len(sums),
+        "document_rows": None,
+        "truncated": False,
+        "learn_rows": None,
+        "test_rows": None,
+        "learn_start": None,
+        "learn_end": None,
+        "test_start": None,
+        "test_end": None,
+    }
+    if model in REGRESSION_MODELS:
+        loaded = document_rows(series, source, period_start, period_end, name)
+        sum_score = train_documents(loaded["rows"], model, "line_byn")
+        qty_score = train_documents(loaded["rows"], model, "qty")
+        detail.update(
+            {
+                "trained_on": "rows",
+                "document_rows": len(loaded["rows"]),
+                "truncated": loaded["truncated"],
+                "learn_rows": sum_score["learn_rows"],
+                "test_rows": sum_score["test_rows"],
+                "learn_start": sum_score["learn_start"],
+                "learn_end": sum_score["learn_end"],
+                "test_start": sum_score["test_start"],
+                "test_end": sum_score["test_end"],
+            }
+        )
+    else:
+        last = max(sums)
+        start = date(last.year + (1 if last.month == 12 else 0), 1 if last.month == 12 else last.month + 1, 1)
+        end_month = start.month + 2
+        end = date(start.year + (end_month - 1) // 12, (end_month - 1) % 12 + 1, 1)
+        _, sum_score = forecast_window(sums, start, end, model)
+        _, qty_score = forecast_window(qty, start, end, model)
+        ordered = sorted(sums)
+        test_keys = ordered[-3:]
+        learn_keys = ordered[:-3]
+        detail.update(
+            {
+                "learn_rows": len(learn_keys),
+                "test_rows": len(test_keys),
+                "learn_start": learn_keys[0].isoformat() if learn_keys else None,
+                "learn_end": learn_keys[-1].isoformat() if learn_keys else None,
+                "test_start": test_keys[0].isoformat() if test_keys else None,
+                "test_end": test_keys[-1].isoformat() if test_keys else None,
+            }
+        )
     db.save_run(series.key, source, model, sum_score, qty_score)
     return {
         "series": series.key,
@@ -287,6 +354,7 @@ def train(body: TrainBody, sp_session: str | None = Cookie(default=None)):
         "r2_sum": sum_score["r2"],
         "r2_qty": qty_score["r2"],
         "runs": db.latest_runs(),
+        **detail,
     }
 
 
@@ -379,6 +447,20 @@ def _history(series, source: str, nomenclature: str | None) -> list[dict]:
         raise HTTPException(400, str(exc)) from exc
 
 
+def _clip_history(history: list[dict], start: date | None, end: date | None) -> list[dict]:
+    if start is None and end is None:
+        return history
+    kept = []
+    for row in history:
+        day = date.fromisoformat(str(row["month"])[:10])
+        if start and day < start.replace(day=1):
+            continue
+        if end and day > end:
+            continue
+        kept.append(row)
+    return kept
+
+
 def _window(history: list[dict], start: date | None, end: date | None) -> tuple[date, date]:
     if start and end:
         return start, end
@@ -417,6 +499,9 @@ def _summarize(history: list[dict], start: date, end: date, fact_months: int, mo
         "r2_qty": qty_score["r2"],
         "forecast_start": start.isoformat(),
         "forecast_end": end.isoformat(),
+        "history_months": len(ordered),
+        "sum_series": [{"month": key.isoformat(), "value": sums[key]} for key in fact_keys] + sum_points,
+        "qty_series": [{"month": key.isoformat(), "value": qty[key]} for key in fact_keys] + qty_points,
         "empty": not bool(history),
     }
 

@@ -206,6 +206,84 @@ def project(values: list[float], horizon: int, model: str, origin: date | None =
     return _seasonal_naive(values, horizon)
 
 
+def train_documents(rows: list[dict], model: str, target: str) -> dict:
+    """Обучение регрессии на строках документов выбранного периода.
+
+    Learn — все месяцы периода, кроме трёх последних. Test — эти три месяца.
+    Метрики считаются только по Test, как отложенная проверка во времени.
+    """
+    if model not in REGRESSION_MODELS:
+        raise ValueError("Эта модель учится на месячных итогах, а не на строках документов.")
+    prepared = []
+    for row in rows:
+        value = row.get(target)
+        if value is None:
+            continue
+        prepared.append(
+            {
+                "doc_date": str(row["doc_date"])[:10],
+                "year": int(row["year"] or 0),
+                "month": int(row["month"] or 0),
+                "code_gp": float(row["code_gp"] or 0),
+                "currency": str(row.get("currency") or "BYN"),
+                "country": str(row.get("country") or ""),
+                "target": float(value),
+            }
+        )
+    blank = {
+        **empty_score(),
+        "learn_rows": len(prepared),
+        "test_rows": 0,
+        "learn_start": None,
+        "learn_end": None,
+        "test_start": None,
+        "test_end": None,
+    }
+    if len(prepared) < 8:
+        return blank
+    months = sorted({item["doc_date"][:7] for item in prepared})
+    test_months = set(months[-3:]) if len(months) >= 4 else set()
+    if not test_months:
+        cut = max(1, int(len(prepared) * 0.8))
+        learn, test = prepared[:cut], prepared[cut:]
+    else:
+        learn = [item for item in prepared if item["doc_date"][:7] not in test_months]
+        test = [item for item in prepared if item["doc_date"][:7] in test_months]
+    if len(learn) < 4 or not test:
+        blank["learn_rows"] = len(learn)
+        blank["test_rows"] = len(test)
+        return blank
+    import pandas as pd
+    from sklearn.compose import ColumnTransformer
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+    features = ["year", "month", "code_gp", "currency", "country"]
+    encoder = ColumnTransformer(
+        [
+            ("num", StandardScaler(), ["year", "month", "code_gp"]),
+            ("cat", OneHotEncoder(handle_unknown="ignore"), ["currency", "country"]),
+        ]
+    )
+    fitted = Pipeline([("prep", encoder), ("model", _estimator(model, len(learn)))])
+    frame_learn = pd.DataFrame(learn)
+    frame_test = pd.DataFrame(test)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fitted.fit(frame_learn[features], frame_learn["target"].to_numpy())
+        predicted = [float(value) for value in fitted.predict(frame_test[features])]
+    score = regression_score(frame_test["target"].tolist(), predicted)
+    return {
+        **score,
+        "learn_rows": len(learn),
+        "test_rows": len(test),
+        "learn_start": min(item["doc_date"] for item in learn),
+        "learn_end": max(item["doc_date"] for item in learn),
+        "test_start": min(item["doc_date"] for item in test),
+        "test_end": max(item["doc_date"] for item in test),
+    }
+
+
 def holdout_score(values: list[float], model: str, origin: date) -> dict:
     if len(values) < 6:
         return empty_score()
