@@ -8,6 +8,17 @@ from pyspark.sql import SparkSession
 from pyspark.sql.functions import coalesce, col, lit, regexp_replace, try_to_timestamp, substring_index
 from pyspark.sql.types import DecimalType
 
+TARGET_COLS = [
+    "client",
+    "date",
+    "code_gp",
+    "nomenclature",
+    "country_of_execution",
+    "currency",
+    "amount_in_units",
+    "price_per_package",
+]
+
 SOURCES = {
     "1C": {
         "skiprows": 8,
@@ -27,14 +38,13 @@ SOURCES = {
         "skiprows": 0,  
         "sep": ";",     
         "columns": {
-            "RequestDate": "date",
-            "ShortName": "client",
-            "Currency": "currency",
-            "Country": "country_of_execution",
-            "ProductCode": "code_gp",
-            "CommercialName": "nomenclature",
-            "Amount": "amount_in_units",
-            "Price": "price_per_package",
+            "Дата": "date",
+            "Код": "code_gp",
+            "Имя препарата": "nomenclature",
+            "Количество": "amount_in_units",
+            "Цена": "price_per_package",
+            "Страна": "country_of_execution",
+            "Валюта": "currency",
         },
     },
 }
@@ -93,16 +103,17 @@ if mask_total.any():
 pdf = pdf.dropna(how="all")
 
 pdf = pdf.rename(columns=cfg["columns"])
-expected_cols = list(cfg["columns"].values())
-pdf = pdf[expected_cols]
+present_cols = [c for c in TARGET_COLS if c in pdf.columns]
+pdf = pdf[present_cols]
 
 REQUIRED_COLS = ["code_gp"]
 for req_col in REQUIRED_COLS:
     pdf[req_col] = pdf[req_col].replace(r"^\s*$", pd.NA, regex=True)
 pdf = pdf.dropna(subset=REQUIRED_COLS)
 
-for c in pdf.select_dtypes(include=["object"]).columns:
+for c in pdf.select_dtypes(include=["object", "string"]).columns:
     pdf[c] = pdf[c].astype(str).replace({"nan": None, "None": None, "<NA>": None})
+
 
 spark = (
     SparkSession.builder.appName("RealisationLandingToIceberg")
@@ -121,6 +132,12 @@ spark = (
 )
 
 df = spark.createDataFrame(pdf)
+
+for target_col in TARGET_COLS:
+    if target_col not in df.columns:
+        df = df.withColumn(target_col, lit(None))
+
+df = df.select(TARGET_COLS)
 
 df = df.withColumn("date_str", regexp_replace(col("date").cast("string"), "T", " ")) \
        .withColumn("date_str", regexp_replace(col("date_str"), "Z$", ""))
@@ -141,6 +158,8 @@ df = df.withColumn("code_gp", col("code_gp").cast("int"))
 df = df.withColumn("amount_in_units", col("amount_in_units").cast("int"))
 df = df.withColumn("price_per_package", regexp_replace(col("price_per_package").cast("string"), ",", "."))
 df = df.withColumn("price_per_package", regexp_replace(col("price_per_package"), r"\s+", "").cast(DecimalType(18, 2)))
+
+df = df.withColumn("client", col("client").cast("string"))
 
 df = df.withColumn("nomenclature", substring_index(col("nomenclature"), ",", 1))
 
