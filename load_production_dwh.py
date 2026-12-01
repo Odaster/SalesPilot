@@ -1,33 +1,59 @@
+import argparse
 from datetime import datetime
 from io import BytesIO
 import os
 import boto3
 import pandas as pd
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import coalesce, col, concat_ws, lit, sha2, regexp_replace, try_to_timestamp
+from pyspark.sql.types import DecimalType
+from pyspark.sql.functions import coalesce, col, concat_ws, lit, sha2, regexp_replace, try_to_timestamp, substring_index
 
+
+SOURCES = {
+    "1C": {
+        "skiprows": 8,
+        "sep": None,
+        "columns": {
+            "Производство без заказа.Дата": "date",
+            "Характеристика.Код ГП": "code_gp",
+            "Номенклатура": "nomenclature",
+            "Серия.Страна исполнения": "country_of_execution",
+            "Производство без заказа.Валюта": "currency",
+            "Серия.Цена": "price",
+            "Количество": "amount",
+        },
+    },
+    "ASYFP": {
+        "skiprows": 0,  
+        "sep": ";",     
+        "columns": {
+            "Дата": "date",
+            "Код": "code_gp",
+            "Имя препарата": "nomenclature",
+            "Количество": "amount",
+            "Цена": "price",
+            "Страна": "country_of_execution",
+            "Валюта": "currency",
+        },
+    },
+}
+
+parser = argparse.ArgumentParser(description="Загрузка реализаций (XLSX и CSV) в iceberg.db.realisation")
+parser.add_argument("--s3-key", required=True, help="Путь к файлу в бакете lake")
+parser.add_argument("--source", required=True, choices=SOURCES.keys(), help="Источник (excel 1C или csv ASYFP)")
+args = parser.parse_args()
+
+cfg = SOURCES[args.source]
+s3_key = args.s3_key
+source_file = os.path.basename(s3_key)
+_, file_ext = os.path.splitext(source_file.lower())
+load_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 S3_ENDPOINT = "http://seaweedfs:8333"
 ACCESS_KEY = "admin"
 SECRET_KEY = "password"
 BUCKET_LANDING = "lake"
-
-load_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-s3_key = f"landing/production_reports/load_date=2026-11-20/Производство.xlsx"
-
-source_file = os.path.basename(s3_key)
-
-SKIP_ROWS_TOP = 8
-
-COLUMN_TRANSLATION = {
-    "Производство без заказа.Дата": "date",
-    "Характеристика.Код ГП": "code_gp",
-    "Номенклатура": "nomenclature",
-    "Серия.Страна исполнения": "country_of_execution",
-    "Производство без заказа.Валюта": "currency",
-    "Серия.Цена": "price",
-    "Количество": "amount",
-}
+TARGET_TABLE = "iceberg.db.production"
 
 s3_client = boto3.client(
     "s3",
@@ -38,33 +64,44 @@ s3_client = boto3.client(
 )
 
 response = s3_client.get_object(Bucket=BUCKET_LANDING, Key=s3_key)
-excel_bytes = BytesIO(response["Body"].read())
+file_bytes = BytesIO(response["Body"].read())
 
-pdf = pd.read_excel(excel_bytes, skiprows=SKIP_ROWS_TOP, engine="openpyxl")
+if file_ext in [".xlsx", ".xls"]:
+    pdf = pd.read_excel(file_bytes, skiprows=cfg["skiprows"], engine="openpyxl")
+elif file_ext == ".csv":
+    try:
+        pdf = pd.read_csv(file_bytes, skiprows=cfg["skiprows"], sep=cfg["sep"], encoding="utf-8")
+    except UnicodeDecodeError:
+        file_bytes.seek(0)
+        pdf = pd.read_csv(file_bytes, skiprows=cfg["skiprows"], sep=cfg["sep"], encoding="cp1251")
+else:
+    raise ValueError(f"Неподдерживаемый формат файла: {file_ext}")
 
 pdf = pdf.dropna(axis=1, how="all")
 pdf = pdf.loc[:, ~pdf.columns.astype(str).str.startswith("Unnamed:")]
-
 pdf.columns = [str(c).strip().replace("\n", " ") for c in pdf.columns]
 
 mask_total = pdf.apply(
     lambda row: row.astype(str).str.contains(r"\bИтого\b", case=False, na=False).any(),
     axis=1,
 )
-
 if mask_total.any():
     first_total_idx = mask_total.idxmax()
     pdf = pdf.loc[: first_total_idx - 1]
 
 pdf = pdf.dropna(how="all")
 
-pdf = pdf.rename(columns=COLUMN_TRANSLATION)
-
-expected_cols = list(COLUMN_TRANSLATION.values())
+pdf = pdf.rename(columns=cfg["columns"])
+expected_cols = list(cfg["columns"].values())
 pdf = pdf[expected_cols]
 
-for c in pdf.select_dtypes(include=["object"]).columns:
-    pdf[c] = pdf[c].astype(str).replace({"nan": None, "None": None})
+REQUIRED_COLS = ["code_gp"]
+for req_col in REQUIRED_COLS:
+    pdf[req_col] = pdf[req_col].replace(r"^\s*$", pd.NA, regex=True)
+pdf = pdf.dropna(subset=REQUIRED_COLS)
+
+for c in pdf.columns:
+    pdf[c] = pdf[c].astype(object).where(pdf[c].notna(), None)
 
 spark = (
     SparkSession.builder.appName("ExcelRTYLandingToIceberg")
@@ -105,16 +142,30 @@ df = df.withColumn("code_gp", col("code_gp").cast("int"))
 
 df = df.withColumn("amount", col("amount").cast("int"))
 
+df = df.withColumn("price", regexp_replace(col("price").cast("string"), ",", "."))
+
+df = df.withColumn("price", regexp_replace(col("price"), r"\s+", "").cast(DecimalType(18, 6)))
+
+df = df.withColumn("nomenclature", substring_index(col("nomenclature"), ",", 1))
+
+df = df.withColumn("source_system", lit(args.source))
+
 df = df.withColumn("source_file", lit(source_file))
 
 df = df.withColumn("load_date", lit(load_date)) 
 
 spark.sql("CREATE NAMESPACE IF NOT EXISTS iceberg.db")
 
-df.writeTo("iceberg.db.production") \
-    .tableProperty("format-version", "2") \
-    .tableProperty("write.format.default", "parquet") \
-    .createOrReplace()
-
+if not spark.catalog.tableExists(TARGET_TABLE):
+    df.writeTo(TARGET_TABLE) \
+        .tableProperty("format-version", "2") \
+        .tableProperty("write.format.default", "parquet") \
+        .create()
+else:
+    safe_sys = args.source.replace("'", "''")
+    safe_file = source_file.replace("'", "''")
+    spark.sql(f"DELETE FROM {TARGET_TABLE} WHERE source_system = '{safe_sys}' AND source_file = '{safe_file}'")
+    df.writeTo(TARGET_TABLE).append()
+    
 print(f"[SUCCESS] Загружено строк в Iceberg: {df.count()}")
 spark.stop()
