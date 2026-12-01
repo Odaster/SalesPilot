@@ -27,6 +27,11 @@ export function formatRu(iso: string): string {
   return `${day.getDate()} ${FULL[day.getMonth()]} ${day.getFullYear()}`;
 }
 
+export function formatMonth(iso: string): string {
+  const day = parseISO(iso);
+  return `${TITLE[day.getMonth()]} ${day.getFullYear()}`;
+}
+
 export function monthLabel(iso: string): string {
   const day = parseISO(iso);
   return `${SHORT[day.getMonth()]} ${String(day.getFullYear()).slice(2)}`;
