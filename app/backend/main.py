@@ -25,6 +25,7 @@ from sql_guard import guard_select
 from trino_io import (
     TrinoUnavailable,
     bounds,
+    country_quantity,
     document_rows,
     monthly,
     preview_with_source,
@@ -194,7 +195,8 @@ def read_preview(
 
 @app.get("/api/overview")
 def overview(
-    fact_months: int = 6,
+    fact_start: date | None = None,
+    fact_end: date | None = None,
     sales_source: str = "asufp",
     requests_source: str = "asufp",
     production_source: str = "asufp",
@@ -204,8 +206,8 @@ def overview(
     sp_session: str | None = Cookie(default=None),
 ):
     _current(sp_session)
-    if fact_months not in (6, 12):
-        raise HTTPException(400, "Окно факта: 6 или 12 месяцев.")
+    if fact_start and fact_end and fact_end < fact_start:
+        raise HTTPException(400, "Конец периода раньше начала.")
     chosen = {
         "sales": _source(sales_source),
         "requests": _source(requests_source),
@@ -216,7 +218,7 @@ def overview(
         for key, source in chosen.items():
             history = _history(SERIES[key], source, None)
             start, end = _window(history, forecast_start, forecast_end)
-            summary = _summarize(history, start, end, fact_months, _model(model))
+            summary = _summarize(history, start, end, _model(model), fact_start=fact_start, fact_end=fact_end)
             summary["table"] = key
             summary["label"] = SERIES[key].label
             summary["source"] = source
@@ -248,7 +250,7 @@ def forecast(
     name = nomenclature.strip() or None
     history = _history(series, source, name)
     try:
-        summary = _summarize(history, start, end, fact_months, model)
+        summary = _summarize(history, start, end, model, fact_months=fact_months)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     summary["table"] = series.key
@@ -257,6 +259,25 @@ def forecast(
     summary["nomenclature"] = name or "Вся номенклатура"
     summary["model"] = model
     return summary
+
+
+@app.get("/api/countries")
+def countries(
+    table: str,
+    source: str,
+    start: date,
+    end: date,
+    sp_session: str | None = Cookie(default=None),
+):
+    user = _current(sp_session)
+    series = _series(table, user["role"])
+    if not series.forecast:
+        raise HTTPException(400, "По курсам валют разрез по странам не строится.")
+    _source(source)
+    try:
+        return {"rows": country_quantity(series, _source(source), start, end)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.post("/api/sql")
@@ -474,11 +495,24 @@ def _window(history: list[dict], start: date | None, end: date | None) -> tuple[
     return begin, finish
 
 
-def _summarize(history: list[dict], start: date, end: date, fact_months: int, model: str) -> dict:
+def _summarize(
+    history: list[dict],
+    start: date,
+    end: date,
+    model: str,
+    fact_months: int | None = None,
+    fact_start: date | None = None,
+    fact_end: date | None = None,
+) -> dict:
     sums = {date.fromisoformat(str(row["month"])[:10]): float(row["total_byn"] or 0) for row in history}
     qty = {date.fromisoformat(str(row["month"])[:10]): float(row["qty"] or 0) for row in history}
     ordered = sorted(sums)
-    fact_keys = ordered[-fact_months:]
+    if fact_start or fact_end:
+        begin = fact_start.replace(day=1) if fact_start else None
+        finish = fact_end.replace(day=1) if fact_end else None
+        fact_keys = [key for key in ordered if (begin is None or key >= begin) and (finish is None or key <= finish)]
+    else:
+        fact_keys = ordered[-(fact_months or 12):]
     sum_points, sum_score = forecast_window(sums, start, end, model) if sums else ([], empty_score())
     qty_points, qty_score = forecast_window(qty, start, end, model) if qty else ([], empty_score())
     return {

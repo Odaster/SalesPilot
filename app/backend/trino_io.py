@@ -129,6 +129,40 @@ def bounds(series: Series, source: str) -> dict:
     }
 
 
+def country_quantity(series: Series, source: str, start: date, end: date) -> list[dict]:
+    """Количество по стране и номенклатуре за период. Страна без названия попадает в «Не указана»."""
+    if not series.forecast or not series.qty or not series.nomenclature:
+        raise ValueError("По этой таблице разрез по странам не строится.")
+    columns = table_columns(series)
+    clause = source_clause(series, source, "r", columns)
+    country = "cast(null as varchar)"
+    for name in ("country_of_execution", "country_of_execition"):
+        if name in columns:
+            country = f"cast(r.{name} as varchar)"
+            break
+    start_sql, end_sql = _dates(start, end)
+    rows = query(
+        f"""
+        select
+            coalesce(nullif(trim({country}), ''), 'Не указана') as country,
+            cast(r.{series.nomenclature} as varchar) as nomenclature,
+            sum(try_cast(r.{series.qty} as double)) as qty
+        from {CATALOG}.{SCHEMA}.{series.trino} as r
+        where {clause}
+          and r.{series.nomenclature} is not null
+          and date(r.{series.date_column}) >= date '{start_sql}'
+          and date(r.{series.date_column}) <= date '{end_sql}'
+        group by 1, 2
+        order by 1, 3 desc
+        """
+    )
+    return [
+        {"country": row["country"], "nomenclature": row["nomenclature"], "qty": float(row["qty"] or 0)}
+        for row in rows
+        if row.get("nomenclature")
+    ]
+
+
 def search_nomenclature(series: Series, source: str, text: str) -> list[dict]:
     if not series.nomenclature:
         return []

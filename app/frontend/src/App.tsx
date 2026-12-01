@@ -10,8 +10,8 @@ const SCREENS: Record<User["role"], { id: string; label: string }[]> = {
   ],
   admin: [
     { id: "overview", label: "Обзор" },
-    { id: "data", label: "Данные" },
     { id: "forecast", label: "Прогноз" },
+    { id: "data", label: "Данные" },
   ],
   superadmin: [
     { id: "overview", label: "Обзор" },
@@ -29,7 +29,8 @@ export type Selection = {
   sources: Record<"sales" | "requests" | "production" | "rates", Source>;
   forecastStart: string;
   forecastEnd: string;
-  factMonths: 6 | 12;
+  factStart: string;
+  factEnd: string;
   trainStart: string;
   trainEnd: string;
   nomenclature: string;
@@ -40,7 +41,8 @@ const DEFAULT_SELECTION: Selection = {
   sources: { sales: "asufp", requests: "asufp", production: "asufp", rates: "asufp" },
   forecastStart: "2026-12-01",
   forecastEnd: "2027-02-28",
-  factMonths: 6,
+  factStart: "2026-01-01",
+  factEnd: "2026-12-01",
   trainStart: "2018-01-01",
   trainEnd: "2026-11-30",
   nomenclature: "",
@@ -112,10 +114,15 @@ export default function App() {
 }
 
 function Login({ onSuccess }: { onSuccess: (meta: Meta) => void }) {
-  const [login, setLogin] = useState("owner@company.local");
+  const [login, setLogin] = useState(() => localStorage.getItem("salespilot-login") || "owner@company.local");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const testAccount = ACCOUNTS.includes(login);
+
+  function updateLogin(value: string) {
+    setLogin(value);
+    localStorage.setItem("salespilot-login", value);
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -137,7 +144,7 @@ function Login({ onSuccess }: { onSuccess: (meta: Meta) => void }) {
         </p>
         <label className="field">
           <span className="small">Учётная запись</span>
-          <input value={login} onChange={(event) => setLogin(event.target.value)} placeholder="user@company.local" />
+          <input name="username" autoComplete="username" value={login} onChange={(event) => updateLogin(event.target.value)} placeholder="user@company.local" />
         </label>
         <label className="field">
           <span className="small">Пароль Active Directory</span>
@@ -145,7 +152,7 @@ function Login({ onSuccess }: { onSuccess: (meta: Meta) => void }) {
         </label>
         <div className="row">
           {ACCOUNTS.map((account) => (
-            <button key={account} type="button" className={login === account ? "pill active" : "pill"} onClick={() => setLogin(account)}>
+            <button key={account} type="button" className={login === account ? "pill active" : "pill"} onClick={() => updateLogin(account)}>
               {account}
             </button>
           ))}
@@ -163,8 +170,13 @@ function loadSelection(): Selection {
     if (!raw) return DEFAULT_SELECTION;
     const parsed = JSON.parse(raw) as Selection;
     if (!parsed.sources || !parsed.forecastStart) return DEFAULT_SELECTION;
-    const factMonths = parsed.factMonths === 12 ? 12 : 6;
-    return { ...DEFAULT_SELECTION, ...parsed, factMonths, sources: { ...DEFAULT_SELECTION.sources, ...parsed.sources } };
+    return {
+      ...DEFAULT_SELECTION,
+      ...parsed,
+      factStart: parsed.factStart || DEFAULT_SELECTION.factStart,
+      factEnd: parsed.factEnd || DEFAULT_SELECTION.factEnd,
+      sources: { ...DEFAULT_SELECTION.sources, ...parsed.sources },
+    };
   } catch {
     return DEFAULT_SELECTION;
   }

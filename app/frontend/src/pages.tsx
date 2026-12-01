@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { ApiError, Bounds, Column, Meta, Role, Source, Summary, api } from "./api";
 import type { Selection } from "./App";
-import { BarChart, LineChart, PeriodPicker, axisLabels } from "./components";
-import { cell, clampDate, compact, formatRu, metric, percent } from "./format";
+import { BarChart, CountryBars, LineChart, MonthRange, PeriodPicker, PieChart, axisLabels } from "./components";
+import { cell, clampDate, compact, formatMonth, formatRu, metric, percent } from "./format";
 
 const SOURCE_LABEL: Record<Source, string> = { asufp: "АСУФП", onec: "1С" };
 const SERIES = [
@@ -18,7 +18,8 @@ export function OverviewPage({ selection, setSelection }: { selection: Selection
 
   useEffect(() => {
     const params = new URLSearchParams({
-      fact_months: String(selection.factMonths),
+      fact_start: selection.factStart,
+      fact_end: selection.factEnd,
       sales_source: selection.sources.sales,
       requests_source: selection.sources.requests,
       production_source: selection.sources.production,
@@ -36,18 +37,15 @@ export function OverviewPage({ selection, setSelection }: { selection: Selection
     <div className="stack">
       <div className="row" style={{ justifyContent: "space-between" }}>
         <h2>Сводка для планёрки</h2>
-        <div className="row">
-          {([6, 12] as const).map((months) => (
-            <button
-              key={months}
-              type="button"
-              className={selection.factMonths === months ? "pill active" : "pill"}
-              onClick={() => setSelection({ ...selection, factMonths: months })}
-            >
-              {months} месяцев
-            </button>
-          ))}
-        </div>
+      </div>
+      <div className="field">
+        <span className="small">Период факта</span>
+        <MonthRange
+          start={selection.factStart}
+          end={selection.factEnd}
+          min="2018-01-01"
+          onChange={(factStart, factEnd) => setSelection({ ...selection, factStart, factEnd })}
+        />
       </div>
       <label className="field">
         <span className="small">Модель прогноза</span>
@@ -97,7 +95,7 @@ export function OverviewPage({ selection, setSelection }: { selection: Selection
               <p className="small">Ось X: ряд. Ось Y: количество прогноза, тыс. единиц.</p>
             </div>
           </div>
-          {rows[focus] && <SeriesZoom row={rows[focus]} months={selection.factMonths} />}
+          {rows[focus] && <SeriesZoom row={rows[focus]} period={`${formatMonth(selection.factStart)} — ${formatMonth(selection.factEnd)}`} />}
           <h3>Источник каждой таблицы</h3>
           <DataTable
             headers={["Ряд", "Источник", "Факт, сумма", "Факт, количество", "Прогноз, сумма", "Прогноз, количество"]}
@@ -123,6 +121,10 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
   const [names, setNames] = useState<{ name: string; rows: number }[]>([]);
   const [result, setResult] = useState<Summary | null>(null);
   const [error, setError] = useState("");
+  const [view, setView] = useState<"nomenclature" | "country">("nomenclature");
+  const [countryRows, setCountryRows] = useState<{ country: string; nomenclature: string; qty: number }[]>([]);
+  const [country, setCountry] = useState("");
+  const [drug, setDrug] = useState("");
   const source = selection.sources[table];
 
   useEffect(() => {
@@ -154,7 +156,7 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
       start: selection.forecastStart,
       end: selection.forecastEnd,
       nomenclature: selection.nomenclature,
-      fact_months: String(selection.factMonths),
+      fact_months: "12",
       model: selection.model,
     });
     api<Summary>(`/api/forecast?${params}`)
@@ -163,12 +165,37 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
         setError("");
       })
       .catch((reason: ApiError) => setError(reason.message));
-  }, [table, source, selection.forecastStart, selection.forecastEnd, selection.nomenclature, selection.factMonths, selection.model]);
+  }, [table, source, selection.forecastStart, selection.forecastEnd, selection.nomenclature, selection.model]);
+
+  useEffect(() => {
+    if (view !== "country") return;
+    const params = new URLSearchParams({
+      table,
+      source,
+      start: selection.forecastStart,
+      end: selection.forecastEnd,
+    });
+    api<{ rows: { country: string; nomenclature: string; qty: number }[] }>(`/api/countries?${params}`)
+      .then((body) => {
+        setCountryRows(body.rows);
+        setError("");
+      })
+      .catch((reason: ApiError) => setError(reason.message));
+  }, [view, table, source, selection.forecastStart, selection.forecastEnd]);
+
+  const countries = countryTotals(countryRows);
+  const drugs = drugsFor(countryRows, country);
+  const bar = countryBars(countryRows, drug);
+  const highlighted = bar.categories.indexOf(country);
 
   return (
     <div className="stack">
       <h2>Разбор одного среза</h2>
-      <p>Один ряд, одна номенклатура и один источник. Сумма и количество считаются вместе. Обзор показывает все три ряда без этих фильтров.</p>
+      <p>Один ряд и один источник. Показатель можно смотреть по номенклатуре или по странам.</p>
+      <div className="row">
+        <button type="button" className={view === "nomenclature" ? "pill active" : "pill"} onClick={() => setView("nomenclature")}>По номенклатуре</button>
+        <button type="button" className={view === "country" ? "pill active" : "pill"} onClick={() => setView("country")}>По странам</button>
+      </div>
       <div className="row">
         <label className="field">
           <span className="small">Ряд</span>
@@ -188,30 +215,54 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
             <option value="onec">1С</option>
           </select>
         </label>
-        <label className="field">
-          <span className="small">Модель</span>
-          <ModelSelect value={selection.model} onChange={(model) => setSelection({ ...selection, model })} />
-        </label>
+        {view === "nomenclature" && (
+          <label className="field">
+            <span className="small">Модель</span>
+            <ModelSelect value={selection.model} onChange={(model) => setSelection({ ...selection, model })} />
+          </label>
+        )}
       </div>
-      <label className="field">
-        <span className="small">Номенклатура</span>
-        <input className="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Поиск номенклатуры" />
-      </label>
-      <div className="row">
-        <button type="button" className={selection.nomenclature === "" ? "pill active" : "pill"} onClick={() => setSelection({ ...selection, nomenclature: "" })}>
-          Вся номенклатура
-        </button>
-        {names.map((item) => (
-          <button
-            key={item.name}
-            type="button"
-            className={selection.nomenclature === item.name ? "pill active" : "pill"}
-            onClick={() => setSelection({ ...selection, nomenclature: item.name })}
-          >
-            {item.name}
-          </button>
-        ))}
-      </div>
+      {view === "nomenclature" && (
+        <>
+          <label className="field">
+            <span className="small">Номенклатура</span>
+            <input className="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Поиск номенклатуры" />
+          </label>
+          <div className="row">
+            <button type="button" className={selection.nomenclature === "" ? "pill active" : "pill"} onClick={() => setSelection({ ...selection, nomenclature: "" })}>
+              Вся номенклатура
+            </button>
+            {names.map((item) => (
+              <button
+                key={item.name}
+                type="button"
+                className={selection.nomenclature === item.name ? "pill active" : "pill"}
+                onClick={() => setSelection({ ...selection, nomenclature: item.name })}
+              >
+                {item.name}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {view === "country" && (
+        <div className="row">
+          <label className="field">
+            <span className="small">Страна</span>
+            <select value={country} onChange={(event) => { setCountry(event.target.value); setDrug(""); }}>
+              <option value="">Все страны</option>
+              {countries.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="small">Номенклатура</span>
+            <select value={drug} onChange={(event) => setDrug(event.target.value)}>
+              <option value="">Все препараты</option>
+              {drugs.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
       <div className="field">
         <span className="small">Период прогноза</span>
         <PeriodPicker
@@ -225,7 +276,21 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
         <p className="small">В таблице пока нет колонки источника. АСУФП — строки до 1 сентября 2025, 1С — с этой даты.</p>
       )}
       {error && <div className="callout warn">{error}</div>}
-      {result && !result.empty && (
+      {view === "country" && countries.length > 0 && (
+        <div className="stack">
+          <div className="stack">
+            <h3>Доля стран по количеству</h3>
+            <PieChart slices={countries} />
+            <p className="small">При наведении: страна, её доля и количество всех препаратов.</p>
+          </div>
+          <div className="stack">
+            <h3>Количество по странам, тыс. ед.</h3>
+            <CountryBars categories={bar.categories} values={bar.values} highlight={highlighted} />
+          </div>
+        </div>
+      )}
+      {view === "country" && countries.length === 0 && !error && <div className="callout">В выбранном периоде нет строк со страной.</div>}
+      {view === "nomenclature" && result && !result.empty && (
         <>
           <div className="grid-2">
             <div className="stack">
@@ -256,7 +321,7 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
           </p>
         </>
       )}
-      {result?.empty && <div className="callout">В выбранном источнике нет строк для этого среза.</div>}
+      {view === "nomenclature" && result?.empty && <div className="callout">В выбранном источнике нет строк для этого среза.</div>}
     </div>
   );
 }
@@ -278,8 +343,26 @@ export function DataPage({
   const [picked, setPicked] = useState<string[]>(current.columns.map((column) => column.key));
   const [preview, setPreview] = useState<{ columns: Column[]; rows: Record<string, unknown>[] } | null>(null);
   const [error, setError] = useState("");
+  const [sourceStarts, setSourceStarts] = useState<{ asufp: string; onec: string }>({ asufp: "", onec: "" });
   const source = selection.sources[table as keyof Selection["sources"]];
   const sales = meta.user.role === "sales";
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      api<Bounds>("/api/bounds?table=sales&source=asufp").catch(() => null),
+      api<Bounds>("/api/bounds?table=sales&source=onec").catch(() => null),
+    ]).then(([asufp, onec]) => {
+      if (cancelled) return;
+      setSourceStarts({
+        asufp: asufp?.max_date ? asufp.min_date : "",
+        onec: onec?.max_date ? onec.min_date : "",
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const next = meta.tables.find((item) => item.key === table);
@@ -317,8 +400,8 @@ export function DataPage({
       <DataTable
         headers={["Источник", "Учёт с", "Что выгружается в DWH"]}
         rows={[
-          ["АСУФП", "примерно с 2018 года", "Продажи, склады, заявки, производство и курсы"],
-          ["1С", "1 сентября 2025", "Те же таблицы отдельным источником"],
+          ["АСУФП", sourceStarts.asufp ? formatRu(sourceStarts.asufp) : "нет записей в продажах", "Продажи, склады, заявки, производство и курсы"],
+          ["1С", sourceStarts.onec ? formatRu(sourceStarts.onec) : "нет записей в продажах", "Те же таблицы отдельным источником"],
         ]}
       />
       <div className={`source-banner ${source}`}>
@@ -348,10 +431,9 @@ export function DataPage({
             <option value="onec">1С</option>
           </select>
         </label>
-        {!sales && <button type="button" className="btn primary" onClick={load}>Показать выборку</button>}
       </div>
       <div className="field">
-        <span className="small">Период анализа</span>
+        <span className="small">Период</span>
         <PeriodPicker
           start={start}
           end={end}
@@ -388,7 +470,7 @@ export function DataPage({
         <p className="small">Колонки источника в DWH ещё нет. Деление идёт по дате документа: до 1 сентября 2025 — АСУФП, дальше — 1С.</p>
       )}
       {error && <div className="callout warn">{error}</div>}
-      {sales && <button type="button" className="btn primary" onClick={load}>Показать</button>}
+      <button type="button" className="btn primary" onClick={load}>{sales ? "Показать" : "Показать выборку"}</button>
       {preview && (
         <>
           <p className="small">Показано {preview.rows.length} строк, не больше 500. Таблица крутится вниз и вправо, шапка остаётся на месте.</p>
@@ -648,29 +730,32 @@ export function AccessPage({ roles }: { roles: { key: Role; label: string }[] })
       </div>
       {error && <div className="callout warn">{error}</div>}
       <input className="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти учётную запись" />
-      <DataTable
-        headers={["Учётная запись", "Роль", "Активен"]}
-        rows={visible.map((item) => [
-          item.login,
-          roles.find((entry) => entry.key === item.role)?.label || item.role,
-          item.active ? "да" : "нет",
-        ])}
-      />
-      <h3>Сменить роль</h3>
-      {visible.map((item) => (
-        <div className="row" key={item.login}>
-          <span style={{ minWidth: 220 }}>{item.login}</span>
-          <select
-            value={item.role}
-            onChange={(event) => save({ ...item, role: event.target.value as Role })}
-          >
-            {roles.map((entry) => <option key={entry.key} value={entry.key}>{entry.label}</option>)}
-          </select>
-          <label>
-            <input type="checkbox" checked={item.active} onChange={(event) => save({ ...item, active: event.target.checked })} /> активен
-          </label>
-        </div>
-      ))}
+      <div className="table-wrap access-table">
+        <table>
+          <thead>
+            <tr>
+              <th>Учётная запись</th>
+              <th>Роль</th>
+              <th>Активен</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map((item) => (
+              <tr key={item.login}>
+                <td>{item.login}</td>
+                <td>
+                  <select value={item.role} onChange={(event) => save({ ...item, role: event.target.value as Role })}>
+                    {roles.map((entry) => <option key={entry.key} value={entry.key}>{entry.label}</option>)}
+                  </select>
+                </td>
+                <td>
+                  <input type="checkbox" checked={item.active} onChange={(event) => save({ ...item, active: event.target.checked })} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -697,13 +782,36 @@ function labelOf(key: string): string {
   return SERIES.find((item) => item.key === key)?.label || key;
 }
 
-function SeriesZoom({ row, months }: { row: Summary; months: number }) {
+function countryTotals(rows: { country: string; qty: number }[]): { name: string; qty: number }[] {
+  const totals = new Map<string, number>();
+  rows.forEach((row) => totals.set(row.country, (totals.get(row.country) || 0) + row.qty));
+  return [...totals.entries()].map(([name, qty]) => ({ name, qty })).sort((left, right) => right.qty - left.qty);
+}
+
+function drugsFor(rows: { country: string; nomenclature: string; qty: number }[], country: string): { name: string; qty: number }[] {
+  const totals = new Map<string, number>();
+  rows.filter((row) => !country || row.country === country).forEach((row) => {
+    totals.set(row.nomenclature, (totals.get(row.nomenclature) || 0) + row.qty);
+  });
+  return [...totals.entries()].map(([name, qty]) => ({ name, qty })).sort((left, right) => right.qty - left.qty);
+}
+
+function countryBars(rows: { country: string; nomenclature: string; qty: number }[], drug: string): { categories: string[]; values: number[] } {
+  const totals = new Map<string, number>();
+  rows.filter((row) => !drug || row.nomenclature === drug).forEach((row) => {
+    totals.set(row.country, (totals.get(row.country) || 0) + row.qty);
+  });
+  const ordered = [...totals.entries()].sort((left, right) => right[1] - left[1]);
+  return { categories: ordered.map(([name]) => name), values: ordered.map(([, qty]) => qty / 1000) };
+}
+
+function SeriesZoom({ row, period }: { row: Summary; period: string }) {
   const sums = row.sum_series?.length ? row.sum_series : row.sum_points;
   const qty = row.qty_series?.length ? row.qty_series : row.qty_points;
   return (
     <div className="stack">
-      <h3>{row.label}: факт {months} месяцев и прогноз</h3>
-      <p className="small">Колёсико и ползунок приближают участок. Кнопка лупы на графике выделяет прямоугольник. «Весь ряд» возвращает масштаб.</p>
+      <h3>{row.label}: {period} и прогноз</h3>
+      <p className="small">«Приблизить» сужает участок к середине, «Назад» возвращает предыдущий масштаб, «Сбросить» показывает весь ряд. Колёсико и ползунок работают так же.</p>
       <div className="grid-2">
         <LineChart zoom tall categories={axisLabels(sums.map((point) => point.month))} name="Сумма, тыс. BYN" values={sums.map((point) => point.value / 1000)} unit="тыс. BYN" />
         <LineChart zoom tall categories={axisLabels(qty.map((point) => point.month))} name="Количество, тыс. ед." values={qty.map((point) => point.value / 1000)} unit="тыс. ед." />
