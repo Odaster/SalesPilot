@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, Bounds, Column, Meta, Role, Source, Summary, api } from "./api";
 import type { Selection } from "./App";
-import { BarChart, CountryBars, LineChart, MonthRange, PeriodPicker, PieChart, axisLabels } from "./components";
+import { BarChart, LineChart, MonthRange, PeriodPicker, PieChart, axisLabels } from "./components";
 import { cell, clampDate, compact, formatMonth, formatRu, metric, percent } from "./format";
 
 const SOURCE_LABEL: Record<Source, string> = { asufp: "АСУФП", onec: "1С" };
@@ -123,8 +123,9 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
   const [error, setError] = useState("");
   const [view, setView] = useState<"nomenclature" | "country">("nomenclature");
   const [countryRows, setCountryRows] = useState<{ country: string; nomenclature: string; qty: number }[]>([]);
-  const [country, setCountry] = useState("");
   const [drug, setDrug] = useState("");
+  const [drugQuery, setDrugQuery] = useState("");
+  const [drugOpen, setDrugOpen] = useState(false);
   const source = selection.sources[table];
 
   useEffect(() => {
@@ -183,10 +184,12 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
       .catch((reason: ApiError) => setError(reason.message));
   }, [view, table, source, selection.forecastStart, selection.forecastEnd]);
 
-  const countries = countryTotals(countryRows);
-  const drugs = drugsFor(countryRows, country);
+  const drugs = drugsFor(countryRows);
+  const needle = drugQuery.trim().toLowerCase();
+  const found = (needle ? drugs.filter((item) => item.name.toLowerCase().includes(needle)) : drugs).slice(0, 20);
+  const shown = countryRows.filter((row) => !drug || row.nomenclature === drug);
+  const slices = countryTotals(shown);
   const bar = countryBars(countryRows, drug);
-  const highlighted = bar.categories.indexOf(country);
 
   return (
     <div className="stack">
@@ -246,50 +249,78 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
         </>
       )}
       {view === "country" && (
-        <div className="row">
-          <label className="field">
-            <span className="small">Страна</span>
-            <select value={country} onChange={(event) => { setCountry(event.target.value); setDrug(""); }}>
-              <option value="">Все страны</option>
-              {countries.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
-            </select>
-          </label>
-          <label className="field">
-            <span className="small">Номенклатура</span>
-            <select value={drug} onChange={(event) => setDrug(event.target.value)}>
-              <option value="">Все препараты</option>
-              {drugs.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
-            </select>
-          </label>
-        </div>
+        <label className="field suggest">
+          <span className="small">Номенклатура</span>
+          <input
+            className="search"
+            value={drugQuery}
+            placeholder="Поиск номенклатуры"
+            onChange={(event) => {
+              setDrugQuery(event.target.value);
+              setDrugOpen(true);
+            }}
+            onFocus={() => setDrugOpen(true)}
+            onBlur={() => window.setTimeout(() => setDrugOpen(false), 150)}
+          />
+          {drugOpen && (
+            <div className="suggest-list" role="listbox">
+              <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => { setDrug(""); setDrugQuery(""); setDrugOpen(false); }}>
+                Все препараты
+              </button>
+              {found.map((item) => (
+                <button
+                  key={item.name}
+                  type="button"
+                  className={drug === item.name ? "active" : ""}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => { setDrug(item.name); setDrugQuery(item.name); setDrugOpen(false); }}
+                >
+                  {item.name}
+                </button>
+              ))}
+              {found.length === 0 && <p className="small">Ничего не найдено</p>}
+            </div>
+          )}
+        </label>
       )}
       <div className="field">
         <span className="small">Период прогноза</span>
         <PeriodPicker
           start={selection.forecastStart}
           end={selection.forecastEnd}
-          min={bounds?.min_date || (source === "onec" ? "2025-09-01" : "2018-01-01")}
+          min={bounds?.min_date || "2018-01-01"}
           onChange={(start, end) => setSelection({ ...selection, forecastStart: start, forecastEnd: end })}
         />
       </div>
-      {bounds?.source_mode === "date" && (
-        <p className="small">В таблице пока нет колонки источника. АСУФП — строки до 1 сентября 2025, 1С — с этой даты.</p>
+      {bounds?.source_mode === "missing" && (
+        <p className="small">В таблице нет ключа source_system. Источник задаётся кодом ASYFP или 1C при загрузке, не датой документа.</p>
       )}
       {error && <div className="callout warn">{error}</div>}
-      {view === "country" && countries.length > 0 && (
+      {view === "country" && slices.length > 0 && (
         <div className="stack">
           <div className="stack">
-            <h3>Доля стран по количеству</h3>
-            <PieChart slices={countries} />
-            <p className="small">При наведении: страна, её доля и количество всех препаратов.</p>
+            <h3>Доля стран по количеству{drug ? `: ${drug}` : ""}</h3>
+            <PieChart slices={slices} />
+            <p className="small">
+              {drug
+                ? `Доля стран по количеству препарата «${drug}». При наведении: страна, доля и количество.`
+                : "Доля стран по количеству всех препаратов. При наведении: страна, доля и количество."}
+            </p>
           </div>
           <div className="stack">
-            <h3>Количество по странам, тыс. ед.</h3>
-            <CountryBars categories={bar.categories} values={bar.values} highlight={highlighted} />
+            <h3>Количество по странам, тыс. ед.{drug ? `: ${drug}` : ""}</h3>
+            <BarChart zoom tall axisName="Страна" categories={bar.categories} name={drug || "Все препараты"} values={bar.values} unit="тыс. ед." />
+            <p className="small">
+              {drug
+                ? `Столбцы — количество «${drug}» по всем странам. «Приблизить» сужает страны к середине, «Назад» возвращает предыдущий масштаб, «Сбросить» показывает все страны.`
+                : "Столбцы — количество всех препаратов по странам. Выберите препарат в поиске, и диаграмма построит только его."}
+            </p>
           </div>
         </div>
       )}
-      {view === "country" && countries.length === 0 && !error && <div className="callout">В выбранном периоде нет строк со страной.</div>}
+      {view === "country" && slices.length === 0 && !error && (
+        <div className="callout">{drug ? "По этому препарату в выбранном периоде нет количества." : "В выбранном периоде нет строк со страной."}</div>
+      )}
       {view === "nomenclature" && result && !result.empty && (
         <>
           <div className="grid-2">
@@ -467,8 +498,8 @@ export function DataPage({
           Таблица связывает валюту документа с BYN. Её видят администратор и суперадмин.
         </div>
       )}
-      {bounds?.source_mode === "date" && (
-        <p className="small">Колонки источника в DWH ещё нет. Деление идёт по дате документа: до 1 сентября 2025 — АСУФП, дальше — 1С.</p>
+      {bounds?.source_mode === "missing" && (
+        <p className="small">В таблице нет ключа source_system. Источник задаётся кодом ASYFP или 1C при загрузке, не датой документа.</p>
       )}
       {error && <div className="callout warn">{error}</div>}
       {preview && (
@@ -788,11 +819,9 @@ function countryTotals(rows: { country: string; qty: number }[]): { name: string
   return [...totals.entries()].map(([name, qty]) => ({ name, qty })).sort((left, right) => right.qty - left.qty);
 }
 
-function drugsFor(rows: { country: string; nomenclature: string; qty: number }[], country: string): { name: string; qty: number }[] {
+function drugsFor(rows: { nomenclature: string; qty: number }[]): { name: string; qty: number }[] {
   const totals = new Map<string, number>();
-  rows.filter((row) => !country || row.country === country).forEach((row) => {
-    totals.set(row.nomenclature, (totals.get(row.nomenclature) || 0) + row.qty);
-  });
+  rows.forEach((row) => totals.set(row.nomenclature, (totals.get(row.nomenclature) || 0) + row.qty));
   return [...totals.entries()].map(([name, qty]) => ({ name, qty })).sort((left, right) => right.qty - left.qty);
 }
 

@@ -131,6 +131,23 @@ td.num, th.num { text-align: right; }
 .chart-block { display: flex; flex-direction: column; gap: 6px; }
 .chart-tools { display: flex; gap: 6px; justify-content: flex-end; }
 .chart-tools button { border: 1px solid #cfd6de; background: #fff; border-radius: 6px; padding: 4px 10px; }
+.suggest { position: relative; max-width: 420px; }
+.suggest-list {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 240px;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid #cfd6de;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(28, 30, 33, 0.08);
+}
+.suggest-list button { display: block; width: 100%; text-align: left; background: #fff; border: 0; padding: 8px 10px; }
+.suggest-list button.active, .suggest-list button:hover { background: #eef3f8; }
+.suggest-list .small { padding: 8px 10px; }
 .month-range { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .month-range select { width: auto; }
 .access-table select { width: auto; min-width: 160px; }

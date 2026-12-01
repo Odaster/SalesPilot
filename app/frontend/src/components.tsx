@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import * as echarts from "echarts";
-import "echarts-gl";
 import { MONTHS, WEEKDAYS, formatRu, monthLabel, parseISO, toISO } from "./format";
 
 export function LineChart({
@@ -27,14 +26,20 @@ export function BarChart({
   values,
   unit,
   onSelect,
+  zoom = false,
+  tall = false,
+  axisName,
 }: {
   categories: string[];
   name: string;
   values: number[];
   unit: string;
   onSelect?: (index: number) => void;
+  zoom?: boolean;
+  tall?: boolean;
+  axisName?: string;
 }) {
-  return <Chart kind="bar" categories={categories} name={name} values={values} unit={unit} onSelect={onSelect} />;
+  return <Chart kind="bar" categories={categories} name={name} values={values} unit={unit} onSelect={onSelect} zoom={zoom} tall={tall} axisName={axisName} />;
 }
 
 function Chart({
@@ -46,6 +51,7 @@ function Chart({
   zoom = false,
   tall = false,
   onSelect,
+  axisName,
 }: {
   kind: "line" | "bar";
   categories: string[];
@@ -55,6 +61,7 @@ function Chart({
   zoom?: boolean;
   tall?: boolean;
   onSelect?: (index: number) => void;
+  axisName?: string;
 }) {
   const node = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
@@ -88,7 +95,7 @@ function Chart({
           ]
         : undefined,
       grid: { left: 56, right: 16, top: 16, bottom: zoom ? 78 : 48 },
-      xAxis: { type: "category", name: kind === "bar" ? "Ряд" : "Месяц", data: categories, axisLabel: { color: "#5c6570" } },
+      xAxis: { type: "category", name: axisName || (kind === "bar" ? "Ряд" : "Месяц"), data: categories, axisLabel: { color: "#5c6570" } },
       yAxis: { type: "value", name: unit, axisLabel: { color: "#5c6570" }, nameTextStyle: { color: "#5c6570" } },
       series: [series],
     });
@@ -111,7 +118,7 @@ function Chart({
       chart.dispose();
       chartRef.current = null;
     };
-  }, [categories, kind, name, onSelect, unit, values, zoom]);
+  }, [axisName, categories, kind, name, onSelect, unit, values, zoom]);
 
   function applyZoom(start: number, end: number) {
     applying.current = true;
@@ -143,9 +150,9 @@ function Chart({
     <div className="chart-block">
       {zoom && (
         <div className="chart-tools">
-          <button type="button" onClick={zoomIn}>Приблизить</button>
-          <button type="button" onClick={zoomBack}>Назад</button>
-          <button type="button" onClick={zoomReset}>Сбросить</button>
+          <button type="button" title="Сузить видимый участок к середине" onClick={zoomIn}>Приблизить</button>
+          <button type="button" title="Вернуть предыдущий масштаб" onClick={zoomBack}>Назад</button>
+          <button type="button" title="Показать весь ряд" onClick={zoomReset}>Сбросить</button>
         </div>
       )}
       <div className={tall ? "chart chart-tall" : "chart"} ref={node} />
@@ -184,96 +191,6 @@ export function PieChart({ slices }: { slices: { name: string; qty: number }[] }
     };
   }, [slices]);
   return <div className="chart chart-pie" ref={node} />;
-}
-
-export function CountryBars({
-  categories,
-  values,
-  highlight,
-}: {
-  categories: string[];
-  values: number[];
-  highlight: number;
-}) {
-  const node = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<echarts.ECharts | null>(null);
-  const view = useRef({ distance: 150, alpha: 24, beta: 30 });
-  const history = useRef<{ distance: number; alpha: number; beta: number }[]>([]);
-
-  useEffect(() => {
-    if (!node.current) return;
-    const chart = echarts.init(node.current);
-    chartRef.current = chart;
-    view.current = { distance: 150, alpha: 24, beta: 30 };
-    history.current = [];
-    drawCountryBars(chart, categories, values, highlight, view.current);
-    const onResize = () => chart.resize();
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      chart.dispose();
-      chartRef.current = null;
-    };
-  }, [categories, highlight, values]);
-
-  function remember(next: { distance: number; alpha: number; beta: number }) {
-    history.current.push(view.current);
-    view.current = next;
-    if (chartRef.current) drawCountryBars(chartRef.current, categories, values, highlight, next);
-  }
-
-  return (
-    <div className="chart-block">
-      <div className="chart-tools">
-        <button type="button" onClick={() => remember({ ...view.current, distance: Math.max(90, view.current.distance * 0.72) })}>Приблизить</button>
-        <button type="button" onClick={() => { const previous = history.current.pop(); if (previous && chartRef.current) { view.current = previous; drawCountryBars(chartRef.current, categories, values, highlight, previous); } }}>Назад</button>
-        <button type="button" onClick={() => { history.current = []; view.current = { distance: 150, alpha: 24, beta: 30 }; if (chartRef.current) drawCountryBars(chartRef.current, categories, values, highlight, view.current); }}>Сбросить</button>
-      </div>
-      <div className="chart chart-tall" ref={node} />
-      <p className="small">Колесо приближает объём. Зажатая кнопка мыши поворачивает диаграмму.</p>
-    </div>
-  );
-}
-
-function drawCountryBars(
-  chart: echarts.ECharts,
-  categories: string[],
-  values: number[],
-  highlight: number,
-  camera: { distance: number; alpha: number; beta: number },
-) {
-  const option = {
-    tooltip: {
-      formatter: (item: { value?: number[] }) => {
-        const index = Number(item.value?.[0] ?? 0);
-        return `${categories[index] || ""}<br/>${formatNumber(Number(item.value?.[2] ?? 0))} тыс. ед.`;
-      },
-    },
-    xAxis3D: { type: "category", name: "Страна", nameGap: 28, data: categories, axisLabel: { interval: 0, margin: 8, color: "#1c1e21" }, nameTextStyle: { color: "#5c6570" } },
-    yAxis3D: { type: "value", min: 0, max: 1, name: "", axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } },
-    zAxis3D: { type: "value", name: "тыс. ед.", nameTextStyle: { color: "#5c6570" }, axisLabel: { color: "#5c6570" } },
-    grid3D: {
-      top: 20,
-      bottom: 16,
-      boxWidth: Math.max(120, categories.length * 36),
-      boxHeight: 100,
-      boxDepth: 20,
-      viewControl: { projection: "perspective", distance: camera.distance, alpha: camera.alpha, beta: camera.beta, minDistance: 70, maxDistance: 400, zoomSensitivity: 1 },
-      light: { main: { intensity: 1.2, shadow: true }, ambient: { intensity: 0.55 } },
-    },
-    series: [
-      {
-        type: "bar3D",
-        shading: "lambert",
-        barSize: 16,
-        data: values.map((value, index) => ({
-          value: [index, 0, value],
-          itemStyle: { color: index === highlight ? "#c47b2b" : "#1d4e89" },
-        })),
-      },
-    ],
-  };
-  chart.setOption(option as echarts.EChartsCoreOption);
 }
 
 function formatNumber(value: number): string {

@@ -61,6 +61,9 @@ def test_source_clause_uses_loader_codes():
     assert "АСУФП" in asufp
     assert "'1C'" in onec
     assert "ASYFP" not in onec
+    assert "date '" not in asufp
+    assert "date '" not in onec
+    assert source_clause(SALES, "asufp", "t", {"date"}) == "1 = 0"
 
 
 def test_document_training_keeps_last_three_months_for_test():
