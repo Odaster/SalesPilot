@@ -140,8 +140,8 @@ def meta(sp_session: str | None = Cookie(default=None)):
         "user": _public_user(user),
         "tables": tables,
         "sources": [
-            {"key": "asufp", "label": "АСУФП", "floor": "2018-01-01"},
-            {"key": "onec", "label": "1С", "floor": "2025-09-01"},
+            {"key": "asufp", "label": "АСУФП", "code": "ASYFP"},
+            {"key": "onec", "label": "1С", "code": "1C"},
         ],
         "roles": [{"key": key, "label": label} for key, label in ROLE_LABEL.items()],
         "local_login": True,

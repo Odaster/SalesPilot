@@ -123,7 +123,6 @@ SERIES = {
 }
 
 FORECAST_SERIES = (SALES.key, REQUESTS.key, PRODUCTION.key)
-SOURCE_FLOOR = {"asufp": "2018-01-01", "onec": "2025-09-01"}
 SOURCE_LABEL = {"asufp": "АСУФП", "onec": "1С"}
 # Коды, которые пишут загрузчики load_*_dwh.py в колонку source_system.
 SOURCE_CODES = {

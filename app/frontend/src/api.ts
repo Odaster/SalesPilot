@@ -84,6 +84,5 @@ export type Summary = {
 export type Bounds = {
   min_date: string;
   max_date: string | null;
-  source_mode: "column" | "date";
-  floor: string;
+  source_mode: "column" | "missing";
 };

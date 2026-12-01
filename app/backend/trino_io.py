@@ -11,7 +11,7 @@ from threading import Lock
 from trino.dbapi import connect
 from trino.exceptions import TrinoUserError
 
-from catalog import SOURCE_CODES, SOURCE_FLOOR, SOURCE_LABEL, SERIES, Series
+from catalog import SOURCE_CODES, SERIES, Series
 
 HOST = os.environ.get("TRINO_HOST", "trino")
 PORT = int(os.environ.get("TRINO_PORT", "8080"))
@@ -89,20 +89,17 @@ def clear_column_cache() -> None:
 
 
 def source_clause(series: Series, source: str, alias: str, columns: set[str]) -> str:
-    if source not in SOURCE_FLOOR:
+    """Источник — ключ source_system, который пишет загрузчик из --source. Дата документа источник не выбирает."""
+    if source not in SOURCE_CODES:
         raise ValueError("Источник должен быть 1С или АСУФП.")
-    floor = SOURCE_FLOOR[source]
-    date_sql = f"date({alias}.{series.date_column})"
-    if "source_system" in columns:
-        codes = ", ".join(f"'{code}'" for code in SOURCE_CODES[source])
-        return f"{alias}.source_system in ({codes}) and {date_sql} >= date '{floor}'"
-    if source == "asufp":
-        return f"{date_sql} >= date '{floor}' and {date_sql} < date '2025-09-01'"
-    return f"{date_sql} >= date '{floor}'"
+    if "source_system" not in columns:
+        return "1 = 0"
+    codes = ", ".join(f"'{code}'" for code in SOURCE_CODES[source])
+    return f"{alias}.source_system in ({codes})"
 
 
 def source_mode(columns: set[str]) -> str:
-    return "column" if "source_system" in columns else "date"
+    return "column" if "source_system" in columns else "missing"
 
 
 def bounds(series: Series, source: str) -> dict:
@@ -117,15 +114,11 @@ def bounds(series: Series, source: str) -> dict:
         """
     )
     row = rows[0] if rows else {}
-    floor = SOURCE_FLOOR[source]
-    min_date = row.get("min_date") or floor
-    if str(min_date) < floor:
-        min_date = floor
+    min_date = row.get("min_date")
     return {
-        "min_date": str(min_date)[:10],
+        "min_date": "2018-01-01" if min_date is None else str(min_date)[:10],
         "max_date": None if row.get("max_date") is None else str(row["max_date"])[:10],
         "source_mode": source_mode(columns),
-        "floor": floor,
     }
 
 
