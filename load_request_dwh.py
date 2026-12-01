@@ -5,9 +5,7 @@ import os
 import boto3
 import pandas as pd
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import (
-    coalesce, col, concat_ws, lit, sha2, regexp_replace, try_to_timestamp, substring_index,
-)
+from pyspark.sql.functions import coalesce, col, concat_ws, lit, sha2, regexp_replace, try_to_timestamp, substring_index
 from pyspark.sql.types import DecimalType
 
 
@@ -16,7 +14,7 @@ SOURCES = {
         "skiprows": 8,
         "sep": None,
         "columns": {
-            "Заявка клиента.Контрагент": "counteragent",
+            "Заявка клиента.Контрагент": "client",
             "Заявка клиента.Дата": "date",
             "Характеристика.Код ГП": "code_gp",
             "Номенклатура": "nomenclature",
@@ -31,7 +29,7 @@ SOURCES = {
         "sep": ";",
         "columns": {
             "RequestDate": "date",
-            "ShortName": "counteragent",
+            "ShortName": "client",
             "Currency": "currency",
             "Country": "country_of_execution",
             "ProductCode": "code_gp",
@@ -104,8 +102,8 @@ for req_col in REQUIRED_COLS:
     pdf[req_col] = pdf[req_col].replace(r"^\s*$", pd.NA, regex=True)
 pdf = pdf.dropna(subset=REQUIRED_COLS)
 
-for c in pdf.select_dtypes(include=["object"]).columns:
-    pdf[c] = pdf[c].astype(str).replace({"nan": None, "None": None, "<NA>": None})
+for c in pdf.columns:
+    pdf[c] = pdf[c].astype(object).where(pdf[c].notna(), None)
 
 spark = (
     SparkSession.builder.appName("RequestLandingToIceberg")
@@ -151,7 +149,6 @@ df = df.withColumn(
     regexp_replace(col("declared_or_requested"), r"\s+", "").cast(DecimalType(18, 2)),
 )
 
-# Оставить текст только до первой запятой
 df = df.withColumn("nomenclature", substring_index(col("nomenclature"), ",", 1))
 
 df = df.withColumn("source_system", lit(args.source))
