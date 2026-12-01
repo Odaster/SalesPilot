@@ -150,9 +150,15 @@ function Chart({
     <div className="chart-block">
       {zoom && (
         <div className="chart-tools">
-          <button type="button" title="Сузить видимый участок к середине" onClick={zoomIn}>Приблизить</button>
-          <button type="button" title="Вернуть предыдущий масштаб" onClick={zoomBack}>Назад</button>
-          <button type="button" title="Показать весь ряд" onClick={zoomReset}>Сбросить</button>
+          <button type="button" data-tip="Приблизить" title="Приблизить" aria-label="Приблизить" onClick={zoomIn}>
+            <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M0 13.5h26.9M13.5 26.9V0M32.1 13.5H58V58H13.5V32.1" /></svg>
+          </button>
+          <button type="button" data-tip="Назад" title="Назад" aria-label="Назад" onClick={zoomBack}>
+            <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M22 1.4 9.9 13.5 22.2 25.8M10.3 13.5H54.9V58H10.3V32" /></svg>
+          </button>
+          <button type="button" data-tip="Сбросить" title="Сбросить" aria-label="Сбросить" onClick={zoomReset}>
+            <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M47 18.9h9.8V8.7M56.3 20.1C52.1 9 40.5.6 26.8 2.1 12.6 3.7 1.6 16.2 2.1 30.6M13 41.1H3.1v10.2M3.7 39.9c4.2 11.1 15.8 19.5 29.5 18 14.2-1.6 25.2-14.1 24.7-28.5" /></svg>
+          </button>
         </div>
       )}
       <div className={tall ? "chart chart-tall" : "chart"} ref={node} />

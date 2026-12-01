@@ -129,8 +129,37 @@ td.num, th.num { text-align: right; }
 .chart-tall { height: 420px; }
 .chart-pie { height: 320px; }
 .chart-block { display: flex; flex-direction: column; gap: 6px; }
-.chart-tools { display: flex; gap: 6px; justify-content: flex-end; }
-.chart-tools button { border: 1px solid #cfd6de; background: #fff; border-radius: 6px; padding: 4px 10px; }
+.chart-tools { display: flex; gap: 2px; justify-content: flex-end; }
+.chart-tools button {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #5c6570;
+  display: grid;
+  place-items: center;
+}
+.chart-tools button:hover { background: #e7eef6; color: #1d4e89; }
+.chart-tools svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.chart-tools button::after {
+  content: attr(data-tip);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #1c1e21;
+  color: #fff;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+.chart-tools button:hover::after { opacity: 1; }
 .suggest { position: relative; max-width: 420px; }
 .suggest-list {
   position: absolute;

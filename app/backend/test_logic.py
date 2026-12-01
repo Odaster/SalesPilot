@@ -6,6 +6,7 @@ from catalog import SALES
 from domain_auth import DomainError, authenticate, is_test_login, normalize_login
 from forecast_engine import forecast_window, mape, project, train_documents
 from sql_guard import guard_select
+from ntlm_hint import read_ntlm
 from trino_io import source_clause
 
 
@@ -93,6 +94,33 @@ def test_document_training_keeps_last_three_months_for_test():
 def test_domain_password_is_required_before_any_lookup():
     with pytest.raises(DomainError):
         authenticate("user@company.local", "")
+    with pytest.raises(DomainError):
+        authenticate("COMPANY\\user", "")
+
+
+def test_windows_login_comes_from_ntlm_name():
+    import base64
+    import struct
+
+    def utf16(text: str) -> bytes:
+        return text.encode("utf-16-le")
+
+    dns = utf16("company.local")
+    av = struct.pack("<HH", 4, len(dns)) + dns + struct.pack("<HH", 0, 0)
+    blob = bytes([1, 1, 0, 0]) + (b"\x00" * 4) + (b"\x00" * 8) + (b"\x11" * 8) + (b"\x00" * 4) + av
+    nt = (b"\x22" * 16) + blob
+    user = utf16("Ivan")
+    domain = utf16("COMPANY")
+    payload = b""
+    buffers = []
+    for blob_part in (b"", nt, domain, user, b"", b""):
+        buffers.append(struct.pack("<HHI", len(blob_part), len(blob_part), 64 + len(payload)))
+        payload += blob_part
+    raw = b"NTLMSSP\x00" + struct.pack("<I", 3) + b"".join(buffers) + struct.pack("<I", 1) + payload
+    kind, login = read_ntlm(base64.b64encode(raw).decode())
+    assert kind == 3
+    assert login == "ivan@company.local"
+    assert read_ntlm(base64.b64encode(b"NTLMSSP\x00" + struct.pack("<I", 1)).decode())[0] == 1
 
 
 def test_domain_login_keeps_test_accounts():

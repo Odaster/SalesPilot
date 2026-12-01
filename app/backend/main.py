@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from datetime import date
 
-from fastapi import Cookie, FastAPI, HTTPException, Response
+from fastapi import Cookie, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
@@ -20,6 +20,7 @@ from catalog import (
     tables_for,
 )
 from domain_auth import DomainError, authenticate, is_test_login, normalize_login
+from ntlm_hint import challenge_token, read_ntlm
 from forecast_engine import REGRESSION_MODELS, empty_score, forecast_window, train_documents
 from sql_guard import guard_select
 from trino_io import (
@@ -88,17 +89,35 @@ def health():
     return {"ok": app.state.db_error is None, "database": app.state.db_error}
 
 
+@app.get("/api/windows-login")
+def windows_login(request: Request):
+    """Подсказка имени из сеанса Windows. Пароль здесь не проверяется и сессия не открывается."""
+    header = request.headers.get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.upper() == "NTLM" and token.strip():
+        kind, login_name = read_ntlm(token)
+        if kind == 1:
+            return Response(status_code=401, headers={"WWW-Authenticate": f"NTLM {challenge_token()}"})
+        if kind == 3:
+            return {"login": login_name}
+        return {"login": None}
+    return Response(status_code=401, headers={"WWW-Authenticate": "NTLM"})
+
+
 @app.post("/api/login")
 def login(body: LoginBody, response: Response):
     _db()
     entered = normalize_login(body.login)
+    shown = entered
     if is_test_login(entered):
         login_name = entered
     else:
         try:
-            login_name = authenticate(body.login, body.password).login
+            identity = authenticate(body.login, body.password)
         except DomainError as exc:
             raise HTTPException(401, str(exc)) from exc
+        login_name = identity.login
+        shown = identity.display_name or identity.login
     try:
         login_name = db.valid_login(login_name)
     except ValueError as exc:
@@ -106,9 +125,11 @@ def login(body: LoginBody, response: Response):
     user = db.find_user(login_name)
     if user is None or not user["active"]:
         raise HTTPException(401, "Активной доменной учётной записи с такой ролью нет.")
-    token = serializer.dumps({"login": user["login"]})
+    token = serializer.dumps({"login": user["login"], "name": shown})
     response.set_cookie(COOKIE, token, max_age=MAX_AGE, httponly=True, samesite="lax", path="/")
-    return _public_user(user)
+    opened = dict(user)
+    opened["name"] = shown
+    return _public_user(opened)
 
 
 @app.post("/api/logout")
@@ -436,11 +457,19 @@ def _current(token: str | None) -> dict:
     user = db.find_user(payload.get("login", ""))
     if user is None or not user["active"]:
         raise HTTPException(401, "Учётная запись отключена.")
-    return user
+    found = dict(user)
+    found["name"] = payload.get("name") or found["login"]
+    return found
 
 
 def _public_user(user: dict) -> dict:
-    return {"login": user["login"], "role": user["role"], "role_label": ROLE_LABEL[user["role"]], "active": user["active"]}
+    return {
+        "login": user["login"],
+        "name": user.get("name") or user["login"],
+        "role": user["role"],
+        "role_label": ROLE_LABEL[user["role"]],
+        "active": user["active"],
+    }
 
 
 def _series(table: str, role: str):
