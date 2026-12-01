@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, Meta, Source, User, api } from "./api";
 import { AccessPage, DataPage, ForecastPage, OverviewPage, SqlPage, TrainPage } from "./pages";
 
@@ -84,7 +84,7 @@ export default function App() {
         <p className="muted">Прогноз продаж, заявок и производства. На экране всегда один источник: 1С или АСУФП.</p>
       </div>
       <div className="callout">
-        <strong>{user.login}</strong>
+        <strong>{user.name && user.name !== user.login ? `${user.name} · ${user.login}` : user.login}</strong>
         {user.role_label}. Доменный пароль проверяет Active Directory. Роль хранится в PostgreSQL, контейнер salespilot-postgres. Четыре тестовые учётные записи входят без пароля.
       </div>
       <div className="row">
@@ -117,9 +117,30 @@ function Login({ onSuccess }: { onSuccess: (meta: Meta) => void }) {
   const [login, setLogin] = useState(() => localStorage.getItem("salespilot-login") || "owner@company.local");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const edited = useRef(false);
   const testAccount = ACCOUNTS.includes(login);
 
+  useEffect(() => {
+    const saved = localStorage.getItem("salespilot-login");
+    if ((saved && saved !== "owner@company.local") || localStorage.getItem("salespilot-windows-asked")) return;
+    localStorage.setItem("salespilot-windows-asked", "1");
+    let stop = false;
+    fetch("/api/windows-login", { credentials: "include" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const body = (await response.json()) as { login?: string | null };
+        if (stop || edited.current || !body.login) return;
+        setLogin(body.login);
+        localStorage.setItem("salespilot-login", body.login);
+      })
+      .catch(() => undefined);
+    return () => {
+      stop = true;
+    };
+  }, []);
+
   function updateLogin(value: string) {
+    edited.current = true;
     setLogin(value);
     localStorage.setItem("salespilot-login", value);
   }
@@ -140,7 +161,7 @@ function Login({ onSuccess }: { onSuccess: (meta: Meta) => void }) {
       <form className="login-card stack" onSubmit={submit}>
         <h1>SalesPilot</h1>
         <p className="muted">
-          Доменный вход: приложение передаёт логин и пароль в Active Directory и забирает оттуда имя учётной записи. Пароль в SalesPilot не хранится. Роль должна быть заранее выдана суперадмином. Четыре тестовые учётные записи ниже входят без пароля.
+          Если браузер отдаёт текущий сеанс Windows, имя учётной записи подставится само. Пароль сверяется с Active Directory и в SalesPilot не хранится. Роль должна быть заранее выдана суперадмином. Четыре тестовые учётные записи ниже входят без пароля.
         </p>
         <label className="field">
           <span className="small">Учётная запись</span>

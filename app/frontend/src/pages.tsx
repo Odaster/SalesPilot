@@ -312,7 +312,7 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
             <BarChart zoom tall axisName="Страна" categories={bar.categories} name={drug || "Все препараты"} values={bar.values} unit="тыс. ед." />
             <p className="small">
               {drug
-                ? `Столбцы — количество «${drug}» по всем странам. «Приблизить» сужает страны к середине, «Назад» возвращает предыдущий масштаб, «Сбросить» показывает все страны.`
+                ? `Столбцы — количество «${drug}» по всем странам. Значки над графиком меняют масштаб, подсказка появляется при наведении.`
                 : "Столбцы — количество всех препаратов по странам. Выберите препарат в поиске, и диаграмма построит только его."}
             </p>
           </div>
@@ -840,7 +840,7 @@ function SeriesZoom({ row, period }: { row: Summary; period: string }) {
   return (
     <div className="stack">
       <h3>{row.label}: {period} и прогноз</h3>
-      <p className="small">«Приблизить» сужает участок к середине, «Назад» возвращает предыдущий масштаб, «Сбросить» показывает весь ряд. Колёсико и ползунок работают так же.</p>
+      <p className="small">Значки над графиком меняют масштаб, подсказка появляется при наведении. Колёсико и ползунок работают так же.</p>
       <div className="grid-2">
         <LineChart zoom tall categories={axisLabels(sums.map((point) => point.month))} name="Сумма, тыс. BYN" values={sums.map((point) => point.value / 1000)} unit="тыс. BYN" />
         <LineChart zoom tall categories={axisLabels(qty.map((point) => point.month))} name="Количество, тыс. ед." values={qty.map((point) => point.value / 1000)} unit="тыс. ед." />

@@ -34,6 +34,7 @@ export type Source = "asufp" | "onec";
 
 export type User = {
   login: string;
+  name: string;
   role: Role;
   role_label: string;
   active: boolean;
