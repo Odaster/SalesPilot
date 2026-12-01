@@ -410,7 +410,7 @@ export function DataPage({
           ? "В таблице только строки с кодом ASYFP. Документы 1С в эту выборку не попадают."
           : "В таблице только строки с кодом 1C. Документы АСУФП в эту выборку не попадают."}
       </div>
-      <div className="row">
+      <div className="row row-end">
         <label className="field">
           <span className="small">Таблица</span>
           <select value={table} onChange={(event) => setTable(event.target.value)}>
@@ -431,6 +431,7 @@ export function DataPage({
             <option value="onec">1С</option>
           </select>
         </label>
+        <button type="button" className="btn primary" onClick={load}>{sales ? "Показать" : "Показать выборку"}</button>
       </div>
       <div className="field">
         <span className="small">Период</span>
@@ -470,7 +471,6 @@ export function DataPage({
         <p className="small">Колонки источника в DWH ещё нет. Деление идёт по дате документа: до 1 сентября 2025 — АСУФП, дальше — 1С.</p>
       )}
       {error && <div className="callout warn">{error}</div>}
-      <button type="button" className="btn primary" onClick={load}>{sales ? "Показать" : "Показать выборку"}</button>
       {preview && (
         <>
           <p className="small">Показано {preview.rows.length} строк, не больше 500. Таблица крутится вниз и вправо, шапка остаётся на месте.</p>
