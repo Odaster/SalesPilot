@@ -133,6 +133,10 @@ df = df.withColumn("date_str", regexp_replace(col("date_str"), "Z$", ""))
 df = df.withColumn(
     "course_date",
     coalesce(
+        try_to_timestamp(col("date_str"), lit("dd.MM.yyyy HH:mm:ss")),
+        try_to_timestamp(col("date_str"), lit("dd.MM.yyyy H:mm:ss")),
+        try_to_timestamp(col("date_str"), lit("yyyy-MM-dd HH:mm:ss")),
+        try_to_timestamp(col("date_str"), lit("yyyy-MM-dd HH:mm:ss.SSS")),
         try_to_timestamp(col("date_str"), lit("dd.MM.yyyy")),
         try_to_timestamp(col("date_str"), lit("yyyy-MM-dd")),
         try_to_timestamp(col("date_str"), lit("dd-MM-yyyy")),
