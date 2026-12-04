@@ -70,7 +70,7 @@ def test_overlay_splits_fact_from_four_model_forecasts():
 
 
 def test_large_network_stops_before_the_gateway_timeout():
-    model = _estimator("mlp", 20000)
+    model = _estimator("mlp", 20000).regressor
     assert model.early_stopping is True
     assert model.max_iter <= 80
     assert model.batch_size >= 256
@@ -166,6 +166,18 @@ def test_forecast_models_differ_on_months_that_already_happened():
     linear, _ = forecast_window(history, date(2024, 6, 1), date(2024, 8, 1), "linear")
     naive, _ = forecast_window(history, date(2024, 6, 1), date(2024, 8, 1), "naive")
     assert [point["value"] for point in linear] != [point["value"] for point in naive]
+
+
+def test_network_forecast_stays_on_the_sale_scale():
+    history = {}
+    cursor = date(2022, 1, 1)
+    for index in range(36):
+        history[cursor] = float(20000 + index * 400 + (8000 if cursor.month in (11, 12) else 0))
+        cursor = add_months(cursor, 1)
+    points, score = forecast_window(history, date(2024, 10, 1), date(2025, 3, 1), "mlp")
+    peak = max(history.values())
+    assert score["mape"] is not None and score["mape"] < 40
+    assert all(0 <= point["value"] <= peak * 3 for point in points)
 
 
 def test_forecast_span_allows_ninety_months():

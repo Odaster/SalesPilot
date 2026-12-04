@@ -312,7 +312,7 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
       {view === "country" && (slices.length > 0 || sumSlices.length > 0) && (
         <div className="stack">
           <h3>Доля стран{drug ? `: ${drug}` : ""}</h3>
-          <div className="grid-2">
+          <div className="grid-2 pie-grid">
             <div className="stack">
               <h3>По количеству</h3>
               <PieChart slices={slices.map((item) => ({ name: item.name, value: item.qty }))} unit="ед." />

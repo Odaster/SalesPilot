@@ -202,52 +202,86 @@ function Chart({
   );
 }
 
+const PIE_COLORS = ["#5470c6", "#91cc75", "#fac858", "#ee6666", "#73c0de", "#3ba272", "#fc8452", "#9a60b4", "#ea7ccc", "#3f6f9f", "#c47b2b", "#2f8f7a"];
+
 export function PieChart({ slices, unit }: { slices: { name: string; value: number }[]; unit: string }) {
   const node = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
+  const slicesRef = useRef(slices);
+  slicesRef.current = slices;
+  const [hidden, setHidden] = useState<string[]>([]);
+  const signature = slices.map((slice) => `${slice.name}\t${slice.value}`).join("\n");
+
+  useEffect(() => {
+    setHidden([]);
+  }, [signature]);
+
   useEffect(() => {
     if (!node.current) return;
     const chart = echarts.init(node.current);
     chartRef.current = chart;
+    const current = slicesRef.current;
+    const shown = current.filter((slice) => slice.value > 0 && !hidden.includes(slice.name));
     chart.setOption({
       tooltip: {
         trigger: "item",
         formatter: (item: { name?: string; percent?: number; value?: number }) =>
           `${item.name}<br/>${item.percent}%<br/>${formatNumber(Number(item.value || 0))} ${unit}`,
       },
-      legend: { type: "scroll", orient: "vertical", right: 8, top: 8, bottom: 8, textStyle: { color: "#1c1e21" } },
       series: [
         {
           type: "pie",
-          radius: ["36%", "62%"],
-          center: ["34%", "50%"],
-          data: slices.map((slice) => ({ name: slice.name, value: slice.value })),
+          radius: ["42%", "76%"],
+          center: ["50%", "50%"],
+          data: shown.map((slice) => ({
+            name: slice.name,
+            value: slice.value,
+            itemStyle: { color: PIE_COLORS[current.findIndex((item) => item.name === slice.name) % PIE_COLORS.length] },
+          })),
           label: { show: false },
           labelLine: { show: false },
         },
       ],
     });
     const onResize = () => chart.resize();
+    const observer = new ResizeObserver(onResize);
+    observer.observe(node.current);
     window.addEventListener("resize", onResize);
+    const frame = window.requestAnimationFrame(onResize);
     return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
       window.removeEventListener("resize", onResize);
       chart.dispose();
       chartRef.current = null;
     };
-  }, [slices, unit]);
+  }, [hidden, signature, unit]);
 
-  function showAll() {
-    chartRef.current?.dispatchAction({ type: "legendAllSelect" });
+  function toggle(name: string) {
+    setHidden((current) => (current.includes(name) ? current.filter((item) => item !== name) : [...current, name]));
   }
 
   return (
-    <div className="stack">
-      <div className="chart-tools">
-        <button type="button" data-tip="Показать все страны" title="Показать все страны" aria-label="Сбросить" onClick={showAll}>
-          <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M47 18.9h9.8V8.7M56.3 20.1C52.1 9 40.5.6 26.8 2.1 12.6 3.7 1.6 16.2 2.1 30.6M13 41.1H3.1v10.2M3.7 39.9c4.2 11.1 15.8 19.5 29.5 18 14.2-1.6 25.2-14.1 24.7-28.5" /></svg>
-        </button>
-      </div>
+    <div className="pie-card">
       <div className="chart chart-pie" ref={node} />
+      <div className="pie-side">
+        <div className="chart-tools">
+          <button type="button" data-tip="Показать все страны" title="Показать все страны" aria-label="Сбросить" onClick={() => setHidden([])}>
+            <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M47 18.9h9.8V8.7M56.3 20.1C52.1 9 40.5.6 26.8 2.1 12.6 3.7 1.6 16.2 2.1 30.6M13 41.1H3.1v10.2M3.7 39.9c4.2 11.1 15.8 19.5 29.5 18 14.2-1.6 25.2-14.1 24.7-28.5" /></svg>
+          </button>
+        </div>
+        <div className="pie-legend">
+          {slices.map((slice, index) => {
+            const off = hidden.includes(slice.name);
+            return (
+              <button key={slice.name} type="button" className={off ? "off" : ""} onClick={() => toggle(slice.name)}>
+                <span className="pie-swatch" style={{ background: off ? "#c5ccd4" : PIE_COLORS[index % PIE_COLORS.length] }} />
+                <span>{slice.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }

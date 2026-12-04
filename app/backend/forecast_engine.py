@@ -164,8 +164,13 @@ def _estimator(kind: str, rows: int):
         return GradientBoostingRegressor(random_state=77)
     # На строках документов пакет 16 и 2000 шагов не укладываются в таймаут шлюза.
     # Сеть та же, (16, 8), но на длинной выборке она останавливается раньше.
+    # Сумма в BYN — десятки тысяч, а признаки после StandardScaler около единицы.
+    # Без масштаба цели сеть не дотягивается до этого уровня и рисует нули или уходит в сотни тысяч.
+    from sklearn.compose import TransformedTargetRegressor
+    from sklearn.preprocessing import StandardScaler
+
     if rows >= 4000:
-        return MLPRegressor(
+        network = MLPRegressor(
             hidden_layer_sizes=(16, 8),
             activation="relu",
             solver="adam",
@@ -177,16 +182,18 @@ def _estimator(kind: str, rows: int):
             learning_rate_init=0.001,
             random_state=77,
         )
-    return MLPRegressor(
-        hidden_layer_sizes=(16, 8),
-        activation="relu",
-        solver="adam",
-        batch_size=min(16, max(2, rows)),
-        max_iter=2000,
-        learning_rate="constant",
-        learning_rate_init=0.001,
-        random_state=77,
-    )
+    else:
+        network = MLPRegressor(
+            hidden_layer_sizes=(16, 8),
+            activation="relu",
+            solver="adam",
+            batch_size=min(16, max(2, rows)),
+            max_iter=2000,
+            learning_rate="constant",
+            learning_rate_init=0.001,
+            random_state=77,
+        )
+    return TransformedTargetRegressor(regressor=network, transformer=StandardScaler())
 
 
 def _predict_span(values: list[float], extra: int, model: str, origin: date) -> tuple[list[float], list[float]]:
