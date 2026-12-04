@@ -788,7 +788,7 @@ export function AccessPage({ roles }: { roles: { key: Role; label: string }[] })
         headers={["Контейнер", "База", "Таблица"]}
         rows={[["salespilot-postgres", "salespilot", "app_user"]]}
       />
-      <div className="row">
+      <div className="row row-end">
         <label className="field">
           <span className="small">Учётная запись домена</span>
           <input value={login} onChange={(event) => setLogin(event.target.value)} placeholder="user@company.local" />
