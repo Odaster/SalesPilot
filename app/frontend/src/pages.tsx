@@ -138,7 +138,6 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
   const [drug, setDrug] = useState("");
   const [drugQuery, setDrugQuery] = useState("");
   const [drugOpen, setDrugOpen] = useState(false);
-  const [pickedCountry, setPickedCountry] = useState("");
   const source = selection.sources[table];
 
   useEffect(() => {
@@ -201,17 +200,9 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
   const needle = drugQuery.trim().toLowerCase();
   const found = (needle ? drugs.filter((item) => item.name.toLowerCase().includes(needle)) : drugs).slice(0, 20);
   const shown = countryRows.filter((row) => !drug || row.nomenclature === drug);
-  const activeCountry = pickedCountry && shown.some((row) => row.country === pickedCountry) ? pickedCountry : "";
-  const visible = activeCountry ? shown.filter((row) => row.country === activeCountry) : shown;
-  const slices = countryTotals(visible);
-  const sumSlices = countrySums(visible);
-  const bar = countryBars(visible, "");
-
-  function resetCountries() {
-    setPickedCountry("");
-    setDrug("");
-    setDrugQuery("");
-  }
+  const slices = countryTotals(shown);
+  const sumSlices = countrySums(shown);
+  const bar = countryBars(shown, "");
 
   return (
     <div className="stack">
@@ -320,32 +311,25 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
       {error && <div className="callout warn">{error}</div>}
       {view === "country" && (slices.length > 0 || sumSlices.length > 0) && (
         <div className="stack">
-          <div className="row spread">
-            <h3>Доля стран{drug ? `: ${drug}` : ""}{activeCountry ? `, ${activeCountry}` : ""}</h3>
-            <div className="chart-tools">
-              <button type="button" data-tip="Показать все страны" title="Показать все страны" aria-label="Сбросить" onClick={resetCountries}>
-                <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M47 18.9h9.8V8.7M56.3 20.1C52.1 9 40.5.6 26.8 2.1 12.6 3.7 1.6 16.2 2.1 30.6M13 41.1H3.1v10.2M3.7 39.9c4.2 11.1 15.8 19.5 29.5 18 14.2-1.6 25.2-14.1 24.7-28.5" /></svg>
-              </button>
-            </div>
-          </div>
+          <h3>Доля стран{drug ? `: ${drug}` : ""}</h3>
           <div className="grid-2">
             <div className="stack">
               <h3>По количеству</h3>
-              <PieChart slices={slices.map((item) => ({ name: item.name, value: item.qty }))} unit="ед." onSelect={setPickedCountry} />
-              <p className="small">При наведении: страна, доля и количество. Нажатие на сектор оставляет эту страну.</p>
+              <PieChart slices={slices.map((item) => ({ name: item.name, value: item.qty }))} unit="ед." />
+              <p className="small">Страну справа можно выключить. Значок над диаграммой возвращает все страны этого периода{drug ? " и препарата" : ""}.</p>
             </div>
             <div className="stack">
               <h3>По сумме</h3>
-              <PieChart slices={sumSlices} unit="BYN" onSelect={setPickedCountry} />
-              <p className="small">Та же доля стран, но по сумме в BYN. Значок сверху возвращает все страны.</p>
+              <PieChart slices={sumSlices} unit="BYN" />
+              <p className="small">Та же доля по сумме в BYN. У этой диаграммы свой значок, он не трогает количество.</p>
             </div>
           </div>
           <div className="stack">
             <h3>Количество по странам, тыс. ед.{drug ? `: ${drug}` : ""}</h3>
-            <BarChart zoom tall axisName="Страна" categories={bar.categories} name={drug || activeCountry || "Все препараты"} values={bar.values} unit="тыс. ед." />
+            <BarChart zoom tall axisName="Страна" categories={bar.categories} name={drug || "Все препараты"} values={bar.values} unit="тыс. ед." />
             <p className="small">
               {drug
-                ? `Столбцы — количество «${drug}»${activeCountry ? ` в стране ${activeCountry}` : " по всем странам"}.`
+                ? `Столбцы — количество «${drug}» по всем странам.`
                 : "Столбцы — количество по странам. Выберите препарат в поиске, и диаграмма построит только его."}
             </p>
           </div>
@@ -748,7 +732,7 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
           ])}
       />
       <p className="small">
-        MAPE, MAE и RMSE не бывают отрицательными. Отрицательным бывает R²: тогда модель на Test хуже, чем просто среднее по Test. На ряде короче двух лет процент ошибки на трёх точках легко оказывается около 10% и не показывает реальную точность. Лес на коротком ряде снижает порог листа, иначе он предсказывает только среднее.
+        MAPE в таблице — ошибка месячного итога Test, а по странам — ошибка итога страны за эти месяцы. Строка на одну упаковку больше не превращает процент в тысячи. MAPE, MAE и RMSE не бывают отрицательными. Отрицательным бывает R²: тогда модель на Test хуже, чем просто среднее по Test.
       </p>
     </div>
   );

@@ -17,7 +17,7 @@ def add_months(day: date, count: int) -> date:
     return date(day.year + month_index // 12, month_index % 12 + 1, 1)
 
 
-def month_range(start: date, end: date, limit: int = 36) -> list[date]:
+def month_range(start: date, end: date, limit: int = 90) -> list[date]:
     start = start.replace(day=1)
     end = end.replace(day=1)
     if end < start:
@@ -189,6 +189,46 @@ def _estimator(kind: str, rows: int):
     )
 
 
+def _predict_span(values: list[float], extra: int, model: str, origin: date) -> tuple[list[float], list[float]]:
+    """Прогноз каждого известного месяца и продолжение после последнего факта.
+
+    Известный месяц считается по фактическим предыдущим месяцам. Раньше на этих
+    месяцах все модели подставляли одно и то же значение годичной давности.
+    """
+    if model in REGRESSION_MODELS and len(values) >= 4:
+        try:
+            from sklearn.pipeline import Pipeline
+            from sklearn.preprocessing import StandardScaler
+
+            features = [_feature_row(values[:index], origin) for index in range(len(values))]
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                fitted = Pipeline([
+                    ("scale", StandardScaler()),
+                    ("model", _estimator(model, len(values))),
+                ])
+                fitted.fit(features, values)
+                known = [float(fitted.predict([_feature_row(values[:index], origin)])[0]) for index in range(len(values))]
+                history = list(values)
+                future: list[float] = []
+                for _ in range(extra):
+                    nxt = float(fitted.predict([_feature_row(history, origin)])[0])
+                    future.append(nxt)
+                    history.append(nxt)
+                return known, future
+        except Exception:
+            pass
+    known = []
+    for index in range(len(values)):
+        if index >= 12:
+            known.append(float(values[index - 12]))
+        elif index:
+            known.append(sum(values[:index]) / index)
+        else:
+            known.append(float(values[0]) if values else 0.0)
+    return known, project(values, extra, model, origin)
+
+
 def _regression_project(values: list[float], horizon: int, model: str, origin: date) -> list[float] | None:
     if len(values) < 4:
         return None
@@ -235,11 +275,26 @@ def project(values: list[float], horizon: int, model: str, origin: date | None =
     return _seasonal_naive(values, horizon)
 
 
+def _grouped_score(keys: list[str], actual: list[float], predicted: list[float]) -> dict:
+    """MAPE, MAE, RMSE и R² по суммам групп, а не по каждой строке документа."""
+    totals_actual: dict[str, float] = {}
+    totals_predicted: dict[str, float] = {}
+    for key, left, right in zip(keys, actual, predicted):
+        totals_actual[key] = totals_actual.get(key, 0.0) + float(left)
+        totals_predicted[key] = totals_predicted.get(key, 0.0) + float(right)
+    order = list(totals_actual)
+    return regression_score(
+        [totals_actual[key] for key in order],
+        [totals_predicted[key] for key in order],
+    )
+
+
 def train_documents(rows: list[dict], model: str, target: str) -> dict:
     """Обучение регрессии на строках документов выбранного периода.
 
     Learn — все месяцы периода, кроме трёх последних. Test — эти три месяца.
-    Метрики считаются только по Test, как отложенная проверка во времени.
+    MAPE и остальные метрики считаются по месячным итогам Test и по итогу каждой страны,
+    а не по отдельной строке: строка на одну упаковку иначе даёт тысячи процентов.
     """
     if model not in REGRESSION_MODELS:
         raise ValueError("Эта модель учится на месячных итогах, а не на строках документов.")
@@ -303,14 +358,19 @@ def train_documents(rows: list[dict], model: str, target: str) -> dict:
         warnings.simplefilter("ignore")
         fitted.fit(frame_learn[features], frame_learn["target"].to_numpy())
         predicted = [float(value) for value in fitted.predict(frame_test[features])]
-    score = regression_score(frame_test["target"].tolist(), predicted)
-    by_country: dict[str, tuple[list[float], list[float]]] = {}
+    # MAPE по каждой строке раздувают упаковки с количеством 1. В таблице — итог месяца.
+    score = _grouped_score([item["doc_date"][:7] for item in test], frame_test["target"].tolist(), predicted)
+    country_actual: dict[str, float] = {}
+    country_predicted: dict[str, float] = {}
     for item, guess in zip(test, predicted):
         country = item["country"].strip() or "Не указана"
-        actuals, guesses = by_country.setdefault(country, ([], []))
-        actuals.append(item["target"])
-        guesses.append(guess)
-    country_scores = [regression_score(actuals, guesses) for actuals, guesses in by_country.values() if actuals]
+        country_actual[country] = country_actual.get(country, 0.0) + item["target"]
+        country_predicted[country] = country_predicted.get(country, 0.0) + guess
+    countries = list(country_actual)
+    country_score = regression_score(
+        [country_actual[name] for name in countries],
+        [country_predicted[name] for name in countries],
+    )
     return {
         **score,
         "learn_rows": len(learn),
@@ -319,8 +379,8 @@ def train_documents(rows: list[dict], model: str, target: str) -> dict:
         "learn_end": max(item["doc_date"] for item in learn),
         "test_start": min(item["doc_date"] for item in test),
         "test_end": max(item["doc_date"] for item in test),
-        "country": mean_score(country_scores),
-        "country_count": len(country_scores),
+        "country": country_score,
+        "country_count": len(countries),
     }
 
 
@@ -386,20 +446,18 @@ def forecast_window(
     while probe < window[-1]:
         probe = add_months(probe, 1)
         steps += 1
-    future = project(filled, steps, model, first)
-    future_map: dict[date, float] = {}
-    cursor = add_months(last, 1)
+    known, future = _predict_span(filled, steps, model, first)
+    by_date: dict[date, float] = {}
+    cursor = first
+    for value in known:
+        by_date[cursor] = value
+        cursor = add_months(cursor, 1)
     for value in future:
-        future_map[cursor] = value
+        by_date[cursor] = value
         cursor = add_months(cursor, 1)
     points = []
     for day in window:
-        if day in future_map:
-            value = future_map[day]
-        else:
-            year_ago = add_months(day, -12)
-            value = float(history.get(year_ago, history.get(day, 0.0)))
-        points.append({"month": day.isoformat(), "value": value})
+        points.append({"month": day.isoformat(), "value": float(by_date.get(day, 0.0))})
     return points, score
 
 

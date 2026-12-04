@@ -127,9 +127,9 @@ td.num, th.num { text-align: right; }
 .days button.outside { color: #8b949e; }
 
 .login-card { max-width: 520px; }
-.chart { height: 240px; }
+.chart { height: 300px; }
 .chart-tall { height: 420px; }
-.chart-pie { height: 320px; }
+.chart-pie { height: 340px; }
 .chart-block { display: flex; flex-direction: column; gap: 6px; }
 .chart-tools { display: flex; gap: 2px; justify-content: flex-end; }
 .chart-tools button {
