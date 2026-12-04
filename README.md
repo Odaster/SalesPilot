@@ -1,2 +1,11 @@
-<img width="993" height="782" alt="image" src="https://github.com/user-attachments/assets/1d00aa6e-7a83-436e-90ba-c03255100459" />
+<img width="1157" height="919" alt="image" src="https://github.com/user-attachments/assets/94719f4e-0d68-4b87-912d-09c35a8e8957" />
+<img width="1021" height="155" alt="image" src="https://github.com/user-attachments/assets/e9695520-15e1-4046-9b5f-bd70d1abd4ca" />
 
+качесто обучения
+<img width="1264" height="521" alt="image" src="https://github.com/user-attachments/assets/e9806dc0-869b-4082-a2ff-d93a24dedbd9" />
+<img width="939" height="200" alt="image" src="https://github.com/user-attachments/assets/14d5af2d-9f79-413a-b64e-8846f8e952ba" />
+Дата обучения	Ряд	Источник	Модель	MAPE суммы	MAE суммы	RMSE суммы	R² суммы	MAPE количества	MAE количества	RMSE количества	R² количества	MAPE суммы по странам	MAPE количества по странам
+4 декабря 2026 г. в 11:19	Продажи	АСУФП	Нейросеть	2 057,6 %	5 852,88	12 220,19	0,173	2 067,7 %	2 703,97	5 502,60	0,321	2 963,2 %	3 344,7 %
+4 декабря 2026 г. в 11:19	Продажи	АСУФП	Градиентный бустинг	1 831,8 %	5 414,22	11 236,54	0,301	2 123,2 %	2 424,04	4 700,96	0,505	2 789,0 %	3 935,7 %
+4 декабря 2026 г. в 11:19	Продажи	АСУФП	Случайный лес	1 790,0 %	5 089,01	10 854,89	0,348	1 943,3 %	2 211,84	4 397,48	0,567	2 833,3 %	3 502,3 %
+4 декабря 2026 г. в 11:18	Продажи	АСУФП	Линейная регрессия	1 990,2 %	6 081,87	12 807,40	0,092	2 436,6 %	2 907,69	5 780,36	0,251	3 158,8 %	5 529,4 %
