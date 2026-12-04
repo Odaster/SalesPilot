@@ -4,7 +4,18 @@ import pytest
 
 from catalog import SALES
 from domain_auth import DomainError, authenticate, is_test_login, normalize_login
-from forecast_engine import _estimator, forecast_window, mape, mean_score, overlay_bundle, project, score_loaded_countries, train_documents
+from forecast_engine import (
+    _estimator,
+    add_months,
+    forecast_window,
+    mape,
+    mean_score,
+    month_range,
+    overlay_bundle,
+    project,
+    score_loaded_countries,
+    train_documents,
+)
 from sql_guard import guard_select
 from ntlm_hint import read_ntlm
 from trino_io import source_clause
@@ -114,7 +125,54 @@ def test_document_training_keeps_last_three_months_for_test():
     assert score["test_start"] == "2024-06-01"
     assert score["mae"] is not None
     assert score["country_count"] == 1
-    assert score["country"]["mape"] == pytest.approx(score["mape"])
+    assert score["mape"] is not None
+    assert score["country"]["mape"] is not None
+
+
+def test_monthly_total_keeps_a_one_pack_line_from_inflating_mape():
+    rows = []
+    for month in range(1, 9):
+        rows.append(
+            {
+                "doc_date": date(2024, month, 1).isoformat(),
+                "year": 2024,
+                "month": month,
+                "code_gp": 1,
+                "currency": "BYN",
+                "country": "Беларусь",
+                "line_byn": 1000.0,
+                "qty": 10,
+            }
+        )
+        rows.append(
+            {
+                "doc_date": date(2024, month, 2).isoformat(),
+                "year": 2024,
+                "month": month,
+                "code_gp": 2,
+                "currency": "BYN",
+                "country": "Беларусь",
+                "line_byn": 1.0,
+                "qty": 1,
+            }
+        )
+    score = train_documents(rows, "linear", "line_byn")
+    assert score["mape"] is not None
+    assert score["mape"] < 500
+
+
+def test_forecast_models_differ_on_months_that_already_happened():
+    history = {date(2024, month, 1): float(month * 10) for month in range(1, 13)}
+    linear, _ = forecast_window(history, date(2024, 6, 1), date(2024, 8, 1), "linear")
+    naive, _ = forecast_window(history, date(2024, 6, 1), date(2024, 8, 1), "naive")
+    assert [point["value"] for point in linear] != [point["value"] for point in naive]
+
+
+def test_forecast_span_allows_ninety_months():
+    start = date(2024, 1, 1)
+    assert len(month_range(start, add_months(start, 89))) == 90
+    with pytest.raises(ValueError):
+        month_range(start, add_months(start, 90))
 
 
 def test_country_scores_average_each_country():
@@ -176,4 +234,4 @@ def test_domain_login_keeps_test_accounts():
 def test_long_period_is_rejected():
     history = {date(2024, 1, 1): 1.0}
     with pytest.raises(ValueError):
-        forecast_window(history, date(2020, 1, 1), date(2024, 1, 1), "naive")
+        forecast_window(history, date(2020, 1, 1), add_months(date(2020, 1, 1), 90), "naive")

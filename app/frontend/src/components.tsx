@@ -100,6 +100,7 @@ function Chart({
           showSymbol: values.length <= 18,
           itemStyle: { borderRadius: kind === "bar" ? [4, 4, 0, 0] : 0 },
         }];
+    const many = Boolean(lines && lines.length > 2);
     chart.setOption({
       animationDurationUpdate: 0,
       color: lines ? lines.map((line) => line.color) : ["#1d4e89"],
@@ -108,16 +109,30 @@ function Chart({
         valueFormatter: (value: number | string | null) =>
           value == null || value === "" ? "—" : `${formatNumber(Number(value))} ${unit}`,
       },
-      legend: { bottom: 0, textStyle: { color: "#5c6570" } },
+      legend: many
+        ? { type: "scroll", top: 0, left: 8, right: 8, textStyle: { color: "#5c6570" } }
+        : { bottom: zoom ? 26 : 0, textStyle: { color: "#5c6570" } },
       dataZoom: zoom
         ? [
             { type: "inside", xAxisIndex: 0, start: 0, end: 100 },
-            { type: "slider", xAxisIndex: 0, height: 18, bottom: 28, start: 0, end: 100 },
+            { type: "slider", xAxisIndex: 0, height: 18, bottom: 4, start: 0, end: 100 },
           ]
         : undefined,
-      grid: { left: 56, right: 16, top: 16, bottom: zoom ? (lines && lines.length > 2 ? 96 : 78) : 48 },
+      grid: {
+        left: many ? 72 : 56,
+        right: 16,
+        top: many ? 44 : 16,
+        bottom: zoom ? (many ? 56 : 92) : 48,
+      },
       xAxis: { type: "category", name: axisName || (kind === "bar" ? "Ряд" : "Месяц"), data: categories, axisLabel: { color: "#5c6570" } },
-      yAxis: { type: "value", name: unit, axisLabel: { color: "#5c6570" }, nameTextStyle: { color: "#5c6570" } },
+      yAxis: {
+        type: "value",
+        name: unit,
+        nameLocation: many ? "middle" : "end",
+        nameGap: many ? 52 : 15,
+        axisLabel: { color: "#5c6570" },
+        nameTextStyle: { color: "#5c6570" },
+      },
       series,
     });
     chart.on("datazoom", () => {
@@ -187,50 +202,54 @@ function Chart({
   );
 }
 
-export function PieChart({
-  slices,
-  unit,
-  onSelect,
-}: {
-  slices: { name: string; value: number }[];
-  unit: string;
-  onSelect?: (name: string) => void;
-}) {
+export function PieChart({ slices, unit }: { slices: { name: string; value: number }[]; unit: string }) {
   const node = useRef<HTMLDivElement>(null);
-  const selectRef = useRef(onSelect);
-  selectRef.current = onSelect;
+  const chartRef = useRef<echarts.ECharts | null>(null);
   useEffect(() => {
     if (!node.current) return;
     const chart = echarts.init(node.current);
+    chartRef.current = chart;
     chart.setOption({
       tooltip: {
         trigger: "item",
         formatter: (item: { name?: string; percent?: number; value?: number }) =>
           `${item.name}<br/>${item.percent}%<br/>${formatNumber(Number(item.value || 0))} ${unit}`,
       },
-      legend: { type: "scroll", orient: "vertical", right: 8, top: 24, textStyle: { color: "#1c1e21" } },
+      legend: { type: "scroll", orient: "vertical", right: 8, top: 8, bottom: 8, textStyle: { color: "#1c1e21" } },
       series: [
         {
           type: "pie",
           radius: ["36%", "62%"],
-          center: ["38%", "52%"],
+          center: ["34%", "50%"],
           data: slices.map((slice) => ({ name: slice.name, value: slice.value })),
           label: { show: false },
           labelLine: { show: false },
         },
       ],
     });
-    chart.on("click", (params) => {
-      if (typeof params.name === "string") selectRef.current?.(params.name);
-    });
     const onResize = () => chart.resize();
     window.addEventListener("resize", onResize);
     return () => {
       window.removeEventListener("resize", onResize);
       chart.dispose();
+      chartRef.current = null;
     };
   }, [slices, unit]);
-  return <div className="chart chart-pie" ref={node} />;
+
+  function showAll() {
+    chartRef.current?.dispatchAction({ type: "legendAllSelect" });
+  }
+
+  return (
+    <div className="stack">
+      <div className="chart-tools">
+        <button type="button" data-tip="Показать все страны" title="Показать все страны" aria-label="Сбросить" onClick={showAll}>
+          <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M47 18.9h9.8V8.7M56.3 20.1C52.1 9 40.5.6 26.8 2.1 12.6 3.7 1.6 16.2 2.1 30.6M13 41.1H3.1v10.2M3.7 39.9c4.2 11.1 15.8 19.5 29.5 18 14.2-1.6 25.2-14.1 24.7-28.5" /></svg>
+        </button>
+      </div>
+      <div className="chart chart-pie" ref={node} />
+    </div>
+  );
 }
 
 function formatNumber(value: number): string {
@@ -256,7 +275,7 @@ export function MonthRange({
   const startDate = parseISO(start < min ? min : start);
   const endDate = parseISO(end < start ? start : end);
   const years = [];
-  for (let year = minDate.getFullYear(); year <= 2028; year += 1) years.push(year);
+  for (let year = minDate.getFullYear(); year <= 2050; year += 1) years.push(year);
 
   function emit(nextStart: Date, nextEnd: Date) {
     const startIso = toISO(new Date(nextStart.getFullYear(), nextStart.getMonth(), 1));
@@ -314,7 +333,7 @@ export function PeriodPicker({
   const initial = parseISO(start < min ? min : start);
   const minDate = parseISO(min);
   const minIndex = minDate.getFullYear() * 12 + minDate.getMonth();
-  const maxIndex = 2028 * 12 + 11;
+  const maxIndex = 2050 * 12 + 11;
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<"start" | "end">("start");
   const [cursorYear, setCursorYear] = useState(initial.getFullYear());
@@ -322,7 +341,7 @@ export function PeriodPicker({
   const [notice, setNotice] = useState("");
   const cursorIndex = cursorYear * 12 + cursorMonth;
   const years = [];
-  for (let year = minDate.getFullYear(); year <= 2028; year += 1) years.push(year);
+  for (let year = minDate.getFullYear(); year <= 2050; year += 1) years.push(year);
 
   function goTo(index: number) {
     const next = Math.min(maxIndex, Math.max(minIndex, index));
