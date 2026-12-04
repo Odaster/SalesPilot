@@ -370,6 +370,7 @@ def document_rows(series: Series, source: str, start: date, end: date, nomenclat
         where {fact}{name_sql}
           and date(r.{series.date_column}) >= date '{start_sql}'
           and date(r.{series.date_column}) <= date '{end_sql}'
+        order by r.{series.date_column} desc
         limit {int(limit)}
         """,
         params,

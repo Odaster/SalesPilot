@@ -175,9 +175,9 @@ def _estimator(kind: str, rows: int):
             activation="relu",
             solver="adam",
             batch_size=512,
-            max_iter=80,
+            max_iter=160,
             early_stopping=True,
-            n_iter_no_change=8,
+            n_iter_no_change=20,
             learning_rate="constant",
             learning_rate_init=0.001,
             random_state=77,
@@ -194,6 +194,29 @@ def _estimator(kind: str, rows: int):
             random_state=77,
         )
     return TransformedTargetRegressor(regressor=network, transformer=StandardScaler())
+
+
+def _settle(raw: float, actual: list[float], ahead: int, previous: float | None) -> float:
+    """Дальний месяц подтянуть к уровню последнего года и сгладить шаг.
+
+    Линейная регрессия и нейросеть продолжают найденный наклон. За шесть лет
+    небольшой спад количества превращается в падение линии. Ближний месяц
+    остаётся прогнозом модели, дальний возвращается к среднему последнего года.
+    """
+    if actual and not np.isfinite(raw):
+        raw = float(actual[-1])
+    elif not np.isfinite(raw):
+        raw = 0.0
+    window = actual[-12:] if len(actual) >= 12 else actual
+    if not window:
+        settled = raw
+    else:
+        anchor = sum(window) / len(window)
+        damp = 0.96 ** max(ahead, 1)
+        settled = anchor + damp * (raw - anchor)
+    if previous is None:
+        return float(settled)
+    return float(0.8 * settled + 0.2 * previous)
 
 
 def _predict_span(values: list[float], extra: int, model: str, origin: date) -> tuple[list[float], list[float]]:
@@ -217,11 +240,16 @@ def _predict_span(values: list[float], extra: int, model: str, origin: date) -> 
                 fitted.fit(features, values)
                 known = [float(fitted.predict([_feature_row(values[:index], origin)])[0]) for index in range(len(values))]
                 history = list(values)
-                future: list[float] = []
+                raw_future: list[float] = []
                 for _ in range(extra):
-                    nxt = float(fitted.predict([_feature_row(history, origin)])[0])
+                    raw_future.append(float(fitted.predict([_feature_row(history, origin)])[0]))
+                    history.append(raw_future[-1])
+                future: list[float] = []
+                previous = float(values[-1]) if values else None
+                for index, raw in enumerate(raw_future):
+                    nxt = _settle(raw, values, index + 1, previous)
                     future.append(nxt)
-                    history.append(nxt)
+                    previous = nxt
                 return known, future
         except Exception:
             pass
