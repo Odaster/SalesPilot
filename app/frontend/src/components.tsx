@@ -166,8 +166,18 @@ function Chart({
   );
 }
 
-export function PieChart({ slices }: { slices: { name: string; qty: number }[] }) {
+export function PieChart({
+  slices,
+  unit,
+  onSelect,
+}: {
+  slices: { name: string; value: number }[];
+  unit: string;
+  onSelect?: (name: string) => void;
+}) {
   const node = useRef<HTMLDivElement>(null);
+  const selectRef = useRef(onSelect);
+  selectRef.current = onSelect;
   useEffect(() => {
     if (!node.current) return;
     const chart = echarts.init(node.current);
@@ -175,7 +185,7 @@ export function PieChart({ slices }: { slices: { name: string; qty: number }[] }
       tooltip: {
         trigger: "item",
         formatter: (item: { name?: string; percent?: number; value?: number }) =>
-          `${item.name}<br/>${item.percent}%<br/>${formatNumber(Number(item.value || 0))} ед.`,
+          `${item.name}<br/>${item.percent}%<br/>${formatNumber(Number(item.value || 0))} ${unit}`,
       },
       legend: { type: "scroll", orient: "vertical", right: 8, top: 24, textStyle: { color: "#1c1e21" } },
       series: [
@@ -183,11 +193,14 @@ export function PieChart({ slices }: { slices: { name: string; qty: number }[] }
           type: "pie",
           radius: ["36%", "62%"],
           center: ["38%", "52%"],
-          data: slices.map((slice) => ({ name: slice.name, value: slice.qty })),
+          data: slices.map((slice) => ({ name: slice.name, value: slice.value })),
           label: { show: false },
           labelLine: { show: false },
         },
       ],
+    });
+    chart.on("click", (params) => {
+      if (typeof params.name === "string") selectRef.current?.(params.name);
     });
     const onResize = () => chart.resize();
     window.addEventListener("resize", onResize);
@@ -195,7 +208,7 @@ export function PieChart({ slices }: { slices: { name: string; qty: number }[] }
       window.removeEventListener("resize", onResize);
       chart.dispose();
     };
-  }, [slices]);
+  }, [slices, unit]);
   return <div className="chart chart-pie" ref={node} />;
 }
 

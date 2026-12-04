@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ApiError, Bounds, Column, Meta, Role, Source, Summary, api } from "./api";
 import type { Selection } from "./App";
 import { BarChart, LineChart, MonthRange, PeriodPicker, PieChart, axisLabels } from "./components";
-import { cell, clampDate, compact, formatMonth, formatRu, metric, percent } from "./format";
+import { cell, clampDate, compact, formatMonth, formatRu, formatStamp, metric, percent } from "./format";
 
 const SOURCE_LABEL: Record<Source, string> = { asufp: "АСУФП", onec: "1С" };
 const SERIES = [
@@ -122,10 +122,11 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
   const [result, setResult] = useState<Summary | null>(null);
   const [error, setError] = useState("");
   const [view, setView] = useState<"nomenclature" | "country">("nomenclature");
-  const [countryRows, setCountryRows] = useState<{ country: string; nomenclature: string; qty: number }[]>([]);
+  const [countryRows, setCountryRows] = useState<{ country: string; nomenclature: string; qty: number; total_byn: number }[]>([]);
   const [drug, setDrug] = useState("");
   const [drugQuery, setDrugQuery] = useState("");
   const [drugOpen, setDrugOpen] = useState(false);
+  const [pickedCountry, setPickedCountry] = useState("");
   const source = selection.sources[table];
 
   useEffect(() => {
@@ -176,9 +177,9 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
       start: selection.forecastStart,
       end: selection.forecastEnd,
     });
-    api<{ rows: { country: string; nomenclature: string; qty: number }[] }>(`/api/countries?${params}`)
+    api<{ rows: { country: string; nomenclature: string; qty: number; total_byn?: number }[] }>(`/api/countries?${params}`)
       .then((body) => {
-        setCountryRows(body.rows);
+        setCountryRows(body.rows.map((row) => ({ ...row, total_byn: row.total_byn || 0 })));
         setError("");
       })
       .catch((reason: ApiError) => setError(reason.message));
@@ -188,8 +189,17 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
   const needle = drugQuery.trim().toLowerCase();
   const found = (needle ? drugs.filter((item) => item.name.toLowerCase().includes(needle)) : drugs).slice(0, 20);
   const shown = countryRows.filter((row) => !drug || row.nomenclature === drug);
-  const slices = countryTotals(shown);
-  const bar = countryBars(countryRows, drug);
+  const activeCountry = pickedCountry && shown.some((row) => row.country === pickedCountry) ? pickedCountry : "";
+  const visible = activeCountry ? shown.filter((row) => row.country === activeCountry) : shown;
+  const slices = countryTotals(visible);
+  const sumSlices = countrySums(visible);
+  const bar = countryBars(visible, "");
+
+  function resetCountries() {
+    setPickedCountry("");
+    setDrug("");
+    setDrugQuery("");
+  }
 
   return (
     <div className="stack">
@@ -296,29 +306,40 @@ export function ForecastPage({ selection, setSelection }: { selection: Selection
         <p className="small">В таблице нет ключа source_system. Источник задаётся кодом ASYFP или 1C при загрузке, не датой документа.</p>
       )}
       {error && <div className="callout warn">{error}</div>}
-      {view === "country" && slices.length > 0 && (
+      {view === "country" && (slices.length > 0 || sumSlices.length > 0) && (
         <div className="stack">
-          <div className="stack">
-            <h3>Доля стран по количеству{drug ? `: ${drug}` : ""}</h3>
-            <PieChart slices={slices} />
-            <p className="small">
-              {drug
-                ? `Доля стран по количеству препарата «${drug}». При наведении: страна, доля и количество.`
-                : "Доля стран по количеству всех препаратов. При наведении: страна, доля и количество."}
-            </p>
+          <div className="row spread">
+            <h3>Доля стран{drug ? `: ${drug}` : ""}{activeCountry ? `, ${activeCountry}` : ""}</h3>
+            <div className="chart-tools">
+              <button type="button" data-tip="Показать все страны" title="Показать все страны" aria-label="Сбросить" onClick={resetCountries}>
+                <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M47 18.9h9.8V8.7M56.3 20.1C52.1 9 40.5.6 26.8 2.1 12.6 3.7 1.6 16.2 2.1 30.6M13 41.1H3.1v10.2M3.7 39.9c4.2 11.1 15.8 19.5 29.5 18 14.2-1.6 25.2-14.1 24.7-28.5" /></svg>
+              </button>
+            </div>
+          </div>
+          <div className="grid-2">
+            <div className="stack">
+              <h3>По количеству</h3>
+              <PieChart slices={slices.map((item) => ({ name: item.name, value: item.qty }))} unit="ед." onSelect={setPickedCountry} />
+              <p className="small">При наведении: страна, доля и количество. Нажатие на сектор оставляет эту страну.</p>
+            </div>
+            <div className="stack">
+              <h3>По сумме</h3>
+              <PieChart slices={sumSlices} unit="BYN" onSelect={setPickedCountry} />
+              <p className="small">Та же доля стран, но по сумме в BYN. Значок сверху возвращает все страны.</p>
+            </div>
           </div>
           <div className="stack">
             <h3>Количество по странам, тыс. ед.{drug ? `: ${drug}` : ""}</h3>
-            <BarChart zoom tall axisName="Страна" categories={bar.categories} name={drug || "Все препараты"} values={bar.values} unit="тыс. ед." />
+            <BarChart zoom tall axisName="Страна" categories={bar.categories} name={drug || activeCountry || "Все препараты"} values={bar.values} unit="тыс. ед." />
             <p className="small">
               {drug
-                ? `Столбцы — количество «${drug}» по всем странам. Значки над графиком меняют масштаб, подсказка появляется при наведении.`
-                : "Столбцы — количество всех препаратов по странам. Выберите препарат в поиске, и диаграмма построит только его."}
+                ? `Столбцы — количество «${drug}»${activeCountry ? ` в стране ${activeCountry}` : " по всем странам"}.`
+                : "Столбцы — количество по странам. Выберите препарат в поиске, и диаграмма построит только его."}
             </p>
           </div>
         </div>
       )}
-      {view === "country" && slices.length === 0 && !error && (
+      {view === "country" && slices.length === 0 && sumSlices.length === 0 && !error && (
         <div className="callout">{drug ? "По этому препарату в выбранном периоде нет количества." : "В выбранном периоде нет строк со страной."}</div>
       )}
       {view === "nomenclature" && result && !result.empty && (
@@ -562,6 +583,9 @@ type TrainRun = {
   rmse_qty: number | null;
   r2_sum: number | null;
   r2_qty: number | null;
+  mape_country_sum: number | null;
+  mape_country_qty: number | null;
+  trained_at: string | null;
 };
 
 type TrainResult = TrainRun & {
@@ -576,6 +600,7 @@ type TrainResult = TrainRun & {
   learn_end: string | null;
   test_start: string | null;
   test_end: string | null;
+  country_count?: number;
 };
 
 export function TrainPage({ selection, setSelection }: { selection: Selection; setSelection: (value: Selection) => void }) {
@@ -626,7 +651,7 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
     <div className="stack">
       <h2>Обучение и настройка модели</h2>
       <p className="muted">
-        Период ниже — это окно данных. Линейная регрессия, лес, бустинг и нейросеть учатся на каждой строке документа внутри окна: Learn — все месяцы, кроме трёх последних, Test — эти три месяца. Хольт, бустинг по номеру месяца и наивный прогноз считают месячные итоги того же окна, потому что это модели временного ряда, а не строк.
+        Период ниже — это окно данных. Сумма, количество и страна учатся вместе. Страна берётся из выгрузки продаж, заявок и производства. Линейная регрессия, лес, бустинг и нейросеть учатся на каждой строке документа: Learn — все месяцы, кроме трёх последних, Test — эти три месяца. Хольт, бустинг по номеру месяца и наивный прогноз считают месячные итоги, отдельно по каждой стране.
       </p>
       <div className="row">
         <label className="field">
@@ -669,25 +694,50 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
         </button>
       )}
       <button type="button" className="btn primary" disabled={busy} onClick={train}>
-        {busy ? "Идёт обучение…" : "Обучить сумму и количество"}
+        {busy ? "Идёт обучение…" : "Обучить сумму, количество и страну"}
       </button>
       {note && <div className="callout">{note}</div>}
       {error && <div className="callout warn">{error}</div>}
+      <div className="row spread">
+        <h3>Журнал обучения</h3>
+        <button
+          type="button"
+          className="btn"
+          disabled={runs.length === 0}
+          onClick={async () => {
+            setError("");
+            try {
+              await api("/api/train", { method: "DELETE" });
+              setRuns([]);
+              setNote("Таблица обучения очищена.");
+            } catch (reason) {
+              setError(reason instanceof Error ? reason.message : "Не удалось очистить таблицу");
+            }
+          }}
+        >
+          Очистить таблицу
+        </button>
+      </div>
       <DataTable
-        headers={["Ряд", "Источник", "Модель", "MAPE суммы", "MAE суммы", "RMSE суммы", "R² суммы", "MAPE количества", "MAE количества", "RMSE количества", "R² количества"]}
-        rows={runs.map((run) => [
-          labelOf(run.series),
-          SOURCE_LABEL[run.source as Source] || run.source,
-          modelLabel(run.model),
-          percent(run.mape_sum),
-          metric(run.mae_sum),
-          metric(run.rmse_sum),
-          metric(run.r2_sum, 3),
-          percent(run.mape_qty),
-          metric(run.mae_qty),
-          metric(run.rmse_qty),
-          metric(run.r2_qty, 3),
-        ])}
+        headers={["Дата обучения", "Ряд", "Источник", "Модель", "MAPE суммы", "MAE суммы", "RMSE суммы", "R² суммы", "MAPE количества", "MAE количества", "RMSE количества", "R² количества", "MAPE суммы по странам", "MAPE количества по странам"]}
+        rows={[...runs]
+          .sort((left, right) => (right.trained_at || "").localeCompare(left.trained_at || ""))
+          .map((run) => [
+            run.trained_at ? formatStamp(run.trained_at) : "—",
+            labelOf(run.series),
+            SOURCE_LABEL[run.source as Source] || run.source,
+            modelLabel(run.model),
+            percent(run.mape_sum),
+            metric(run.mae_sum),
+            metric(run.rmse_sum),
+            metric(run.r2_sum, 3),
+            percent(run.mape_qty),
+            metric(run.mae_qty),
+            metric(run.rmse_qty),
+            metric(run.r2_qty, 3),
+            percent(run.mape_country_sum),
+            percent(run.mape_country_qty),
+          ])}
       />
       <p className="small">
         MAPE, MAE и RMSE не бывают отрицательными. Отрицательным бывает R²: тогда модель на Test хуже, чем просто среднее по Test. На ряде короче двух лет процент ошибки на трёх точках легко оказывается около 10% и не показывает реальную точность. Лес на коротком ряде снижает порог листа, иначе он предсказывает только среднее.
@@ -813,6 +863,12 @@ function labelOf(key: string): string {
   return SERIES.find((item) => item.key === key)?.label || key;
 }
 
+function countrySums(rows: { country: string; total_byn: number }[]): { name: string; value: number }[] {
+  const totals = new Map<string, number>();
+  rows.forEach((row) => totals.set(row.country, (totals.get(row.country) || 0) + row.total_byn));
+  return [...totals.entries()].map(([name, value]) => ({ name, value })).sort((left, right) => right.value - left.value);
+}
+
 function countryTotals(rows: { country: string; qty: number }[]): { name: string; qty: number }[] {
   const totals = new Map<string, number>();
   rows.forEach((row) => totals.set(row.country, (totals.get(row.country) || 0) + row.qty));
@@ -875,7 +931,7 @@ function scoreNote(months: number | undefined, r2Sum: number | null, r2Qty: numb
 }
 
 function trainNote(body: TrainResult): string {
-  const metrics = `Сумма: MAPE ${percent(body.mape_sum)}, MAE ${metric(body.mae_sum)}, RMSE ${metric(body.rmse_sum)}, R² ${metric(body.r2_sum, 3)}. Количество: MAPE ${percent(body.mape_qty)}, MAE ${metric(body.mae_qty)}, RMSE ${metric(body.rmse_qty)}, R² ${metric(body.r2_qty, 3)}.`;
+  const metrics = `Сумма: MAPE ${percent(body.mape_sum)}, MAE ${metric(body.mae_sum)}, RMSE ${metric(body.rmse_sum)}, R² ${metric(body.r2_sum, 3)}. Количество: MAPE ${percent(body.mape_qty)}, MAE ${metric(body.mae_qty)}, RMSE ${metric(body.rmse_qty)}, R² ${metric(body.r2_qty, 3)}. По странам${body.country_count ? ` (${body.country_count})` : ""}: MAPE суммы ${percent(body.mape_country_sum)}, MAPE количества ${percent(body.mape_country_qty)}.`;
   const window = body.learn_start && body.test_end
     ? ` Learn ${formatRu(body.learn_start)} — ${formatRu(body.learn_end || body.learn_start)}, Test ${formatRu(body.test_start || body.test_end)} — ${formatRu(body.test_end)}.`
     : "";

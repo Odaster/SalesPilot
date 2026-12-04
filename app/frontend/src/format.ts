@@ -22,6 +22,19 @@ export function toISO(day: Date): string {
   return `${day.getFullYear()}-${month}-${date}`;
 }
 
+export function formatStamp(iso: string): string {
+  const day = new Date(iso);
+  if (Number.isNaN(day.getTime())) return iso;
+  return new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(day);
+}
+
 export function formatRu(iso: string): string {
   const day = parseISO(iso);
   return `${day.getDate()} ${FULL[day.getMonth()]} ${day.getFullYear()}`;

@@ -47,6 +47,16 @@ def empty_score() -> dict:
     return {"mape": None, "mae": None, "rmse": None, "r2": None}
 
 
+def mean_score(scores: list[dict]) -> dict:
+    """Среднее метрик по странам. Пустой список оставляет все поля пустыми."""
+    result = empty_score()
+    for key in result:
+        values = [score[key] for score in scores if score.get(key) is not None]
+        if values:
+            result[key] = sum(values) / len(values)
+    return result
+
+
 def regression_score(actual: list[float], predicted: list[float]) -> dict:
     """MAE, RMSE и R² как в Final.py, плюс MAPE на тех же точках."""
     if not actual or not predicted:
@@ -238,6 +248,8 @@ def train_documents(rows: list[dict], model: str, target: str) -> dict:
         "learn_end": None,
         "test_start": None,
         "test_end": None,
+        "country": empty_score(),
+        "country_count": 0,
     }
     if len(prepared) < 8:
         return blank
@@ -273,6 +285,13 @@ def train_documents(rows: list[dict], model: str, target: str) -> dict:
         fitted.fit(frame_learn[features], frame_learn["target"].to_numpy())
         predicted = [float(value) for value in fitted.predict(frame_test[features])]
     score = regression_score(frame_test["target"].tolist(), predicted)
+    by_country: dict[str, tuple[list[float], list[float]]] = {}
+    for item, guess in zip(test, predicted):
+        country = item["country"].strip() or "Не указана"
+        actuals, guesses = by_country.setdefault(country, ([], []))
+        actuals.append(item["target"])
+        guesses.append(guess)
+    country_scores = [regression_score(actuals, guesses) for actuals, guesses in by_country.values() if actuals]
     return {
         **score,
         "learn_rows": len(learn),
@@ -281,7 +300,41 @@ def train_documents(rows: list[dict], model: str, target: str) -> dict:
         "learn_end": max(item["doc_date"] for item in learn),
         "test_start": min(item["doc_date"] for item in test),
         "test_end": max(item["doc_date"] for item in test),
+        "country": mean_score(country_scores),
+        "country_count": len(country_scores),
     }
+
+
+def score_loaded_countries(rows: list[dict], model: str, limit: int = 40) -> tuple[dict, dict]:
+    """Хольт, бустинг и наивный прогноз: тот же расчёт отдельно по каждой стране выгрузки."""
+    sums: dict[str, dict[date, float]] = {}
+    quantities: dict[str, dict[date, float]] = {}
+    weight: dict[str, float] = {}
+    for row in rows:
+        raw_date = row.get("doc_date")
+        if not raw_date or row.get("line_byn") is None or row.get("qty") is None:
+            continue
+        month = date.fromisoformat(str(raw_date)[:10]).replace(day=1)
+        country = str(row.get("country") or "").strip() or "Не указана"
+        sums.setdefault(country, {})
+        quantities.setdefault(country, {})
+        sums[country][month] = sums[country].get(month, 0.0) + float(row["line_byn"])
+        quantities[country][month] = quantities[country].get(month, 0.0) + float(row["qty"])
+        weight[country] = weight.get(country, 0.0) + abs(float(row["qty"]))
+    ranked = sorted(weight, key=weight.get, reverse=True)[:limit]
+    sum_scores = []
+    qty_scores = []
+    for country in ranked:
+        if len(sums[country]) < 6:
+            continue
+        last = max(sums[country])
+        start = add_months(last, 1)
+        end = add_months(start, 2)
+        _, sum_score = forecast_window(sums[country], start, end, model)
+        _, qty_score = forecast_window(quantities[country], start, end, model)
+        sum_scores.append(sum_score)
+        qty_scores.append(qty_score)
+    return mean_score(sum_scores), mean_score(qty_scores)
 
 
 def holdout_score(values: list[float], model: str, origin: date) -> dict:
