@@ -46,7 +46,7 @@ const DEFAULT_SELECTION: Selection = {
   trainStart: "2018-01-01",
   trainEnd: "2026-11-30",
   nomenclature: "",
-  model: "holt",
+  model: "linear",
 };
 
 export default function App() {
@@ -197,6 +197,7 @@ function loadSelection(): Selection {
       factStart: parsed.factStart || DEFAULT_SELECTION.factStart,
       factEnd: parsed.factEnd || DEFAULT_SELECTION.factEnd,
       sources: { ...DEFAULT_SELECTION.sources, ...parsed.sources },
+      model: ["linear", "forest", "gbr", "mlp"].includes(parsed.model) ? parsed.model : "linear",
     };
   } catch {
     return DEFAULT_SELECTION;

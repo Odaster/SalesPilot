@@ -53,6 +53,32 @@ export type Meta = {
 
 export type Point = { month: string; value: number };
 
+export type OverviewModel = {
+  model: string;
+  sum: (number | null)[];
+  qty: (number | null)[];
+  forecast_sum: number;
+  forecast_qty: number;
+  mape_sum: number | null;
+  mape_qty: number | null;
+};
+
+export type Overview = {
+  table: string;
+  label: string;
+  source: Source;
+  months: string[];
+  fact_sum: (number | null)[];
+  fact_qty: (number | null)[];
+  fact_total_sum: number;
+  fact_total_qty: number;
+  models: OverviewModel[];
+  empty: boolean;
+  history_months: number;
+  forecast_start: string;
+  forecast_end: string;
+};
+
 export type Summary = {
   table: string;
   label: string;

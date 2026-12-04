@@ -204,7 +204,7 @@ def latest_runs() -> list[dict]:
                 mape_country_sum, mape_country_qty,
                 trained_at
             from forecast_run
-            order by trained_at desc
+            order by trained_at desc, id desc
             """
         ).fetchall()
     return [_run_out(row) for row in rows]

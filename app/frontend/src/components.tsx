@@ -2,22 +2,26 @@ import { useEffect, useRef, useState } from "react";
 import * as echarts from "echarts";
 import { MONTHS, WEEKDAYS, formatRu, monthLabel, parseISO, toISO } from "./format";
 
+export type ChartLine = { name: string; values: (number | null)[]; color: string };
+
 export function LineChart({
   categories,
-  name,
-  values,
+  name = "",
+  values = [],
   unit,
   zoom = false,
   tall = false,
+  lines,
 }: {
   categories: string[];
-  name: string;
-  values: number[];
+  name?: string;
+  values?: number[];
   unit: string;
   zoom?: boolean;
   tall?: boolean;
+  lines?: ChartLine[];
 }) {
-  return <Chart kind="line" categories={categories} name={name} values={values} unit={unit} zoom={zoom} tall={tall} />;
+  return <Chart kind="line" categories={categories} name={name} values={values} unit={unit} zoom={zoom} tall={tall} lines={lines} />;
 }
 
 export function BarChart({
@@ -52,6 +56,7 @@ function Chart({
   tall = false,
   onSelect,
   axisName,
+  lines,
 }: {
   kind: "line" | "bar";
   categories: string[];
@@ -62,6 +67,7 @@ function Chart({
   tall?: boolean;
   onSelect?: (index: number) => void;
   axisName?: string;
+  lines?: ChartLine[];
 }) {
   const node = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
@@ -75,18 +81,33 @@ function Chart({
     chartRef.current = chart;
     range.current = { start: 0, end: 100 };
     history.current = [];
-    const series = {
-      name,
-      type: kind,
-      data: values,
-      smooth: kind === "line",
-      showSymbol: values.length <= 18,
-      itemStyle: { borderRadius: kind === "bar" ? [4, 4, 0, 0] : 0 },
-    };
+    const series = lines
+      ? lines.map((line) => ({
+          name: line.name,
+          type: "line" as const,
+          data: line.values,
+          smooth: true,
+          connectNulls: false,
+          showSymbol: categories.length <= 18,
+          itemStyle: { color: line.color },
+          lineStyle: { color: line.color, width: 2 },
+        }))
+      : [{
+          name,
+          type: kind,
+          data: values,
+          smooth: kind === "line",
+          showSymbol: values.length <= 18,
+          itemStyle: { borderRadius: kind === "bar" ? [4, 4, 0, 0] : 0 },
+        }];
     chart.setOption({
       animationDurationUpdate: 0,
-      color: ["#1d4e89"],
-      tooltip: { trigger: "axis", valueFormatter: (value: number) => `${formatNumber(value)} ${unit}` },
+      color: lines ? lines.map((line) => line.color) : ["#1d4e89"],
+      tooltip: {
+        trigger: "axis",
+        valueFormatter: (value: number | string | null) =>
+          value == null || value === "" ? "—" : `${formatNumber(Number(value))} ${unit}`,
+      },
       legend: { bottom: 0, textStyle: { color: "#5c6570" } },
       dataZoom: zoom
         ? [
@@ -94,10 +115,10 @@ function Chart({
             { type: "slider", xAxisIndex: 0, height: 18, bottom: 28, start: 0, end: 100 },
           ]
         : undefined,
-      grid: { left: 56, right: 16, top: 16, bottom: zoom ? 78 : 48 },
+      grid: { left: 56, right: 16, top: 16, bottom: zoom ? (lines && lines.length > 2 ? 96 : 78) : 48 },
       xAxis: { type: "category", name: axisName || (kind === "bar" ? "Ряд" : "Месяц"), data: categories, axisLabel: { color: "#5c6570" } },
       yAxis: { type: "value", name: unit, axisLabel: { color: "#5c6570" }, nameTextStyle: { color: "#5c6570" } },
-      series: [series],
+      series,
     });
     chart.on("datazoom", () => {
       if (applying.current) return;
@@ -118,7 +139,7 @@ function Chart({
       chart.dispose();
       chartRef.current = null;
     };
-  }, [axisName, categories, kind, name, onSelect, unit, values, zoom]);
+  }, [axisName, categories, kind, lines, name, onSelect, unit, values, zoom]);
 
   function applyZoom(start: number, end: number) {
     applying.current = true;

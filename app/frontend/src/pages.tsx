@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { ApiError, Bounds, Column, Meta, Role, Source, Summary, api } from "./api";
+import { ApiError, Bounds, Column, Meta, Overview, Role, Source, Summary, api } from "./api";
 import type { Selection } from "./App";
 import { BarChart, LineChart, MonthRange, PeriodPicker, PieChart, axisLabels } from "./components";
-import { cell, clampDate, compact, formatMonth, formatRu, formatStamp, metric, percent } from "./format";
+import { cell, clampDate, compact, formatRu, formatStamp, metric, percent } from "./format";
 
 const SOURCE_LABEL: Record<Source, string> = { asufp: "АСУФП", onec: "1С" };
 const SERIES = [
@@ -12,12 +12,15 @@ const SERIES = [
 ] as const;
 
 export function OverviewPage({ selection, setSelection }: { selection: Selection; setSelection: (value: Selection) => void }) {
-  const [rows, setRows] = useState<Summary[] | null>(null);
+  const [table, setTable] = useState<(typeof SERIES)[number]["key"]>("sales");
+  const [bundle, setBundle] = useState<Overview | null>(null);
   const [error, setError] = useState("");
-  const [focus, setFocus] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const source = selection.sources[table];
 
   useEffect(() => {
     const params = new URLSearchParams({
+      table,
       fact_start: selection.factStart,
       fact_end: selection.factEnd,
       sales_source: selection.sources.sales,
@@ -25,91 +28,100 @@ export function OverviewPage({ selection, setSelection }: { selection: Selection
       production_source: selection.sources.production,
       forecast_start: selection.forecastStart,
       forecast_end: selection.forecastEnd,
-      model: selection.model,
     });
     setError("");
-    api<{ rows: Summary[] }>(`/api/overview?${params}`)
-      .then((body) => setRows(body.rows))
-      .catch((reason: ApiError) => setError(reason.message));
-  }, [selection]);
+    setLoading(true);
+    api<Overview>(`/api/overview?${params}`)
+      .then((body) => setBundle(body))
+      .catch((reason: ApiError) => {
+        setBundle(null);
+        setError(reason.message);
+      })
+      .finally(() => setLoading(false));
+  }, [table, source, selection.factStart, selection.factEnd, selection.forecastStart, selection.forecastEnd, selection.sources]);
+
+  const labels = bundle ? axisLabels(bundle.months) : [];
 
   return (
     <div className="stack">
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h2>Сводка для планёрки</h2>
+      <h2>Сводка для планёрки</h2>
+      <div className="row">
+        <label className="field">
+          <span className="small">Таблица прогноза</span>
+          <select value={table} onChange={(event) => setTable(event.target.value as typeof table)}>
+            {SERIES.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span className="small">Источник</span>
+          <select
+            value={source}
+            onChange={(event) => setSelection({ ...selection, sources: { ...selection.sources, [table]: event.target.value as Source } })}
+          >
+            <option value="asufp">АСУФП</option>
+            <option value="onec">1С</option>
+          </select>
+        </label>
       </div>
-      <div className="field">
-        <span className="small">Период факта</span>
-        <MonthRange
-          start={selection.factStart}
-          end={selection.factEnd}
-          min="2018-01-01"
-          onChange={(factStart, factEnd) => setSelection({ ...selection, factStart, factEnd })}
-        />
-      </div>
-      <label className="field">
-        <span className="small">Модель прогноза</span>
-        <ModelSelect value={selection.model} onChange={(model) => setSelection({ ...selection, model })} />
-      </label>
-      <p>
-        Все три ряда. У каждой таблицы свой источник. Период прогноза {formatRu(selection.forecastStart)} — {formatRu(selection.forecastEnd)} задаётся на вкладке «Прогноз».
+      <p className="muted">
+        У каждой из трёх таблиц десять графиков: восемь — факт и прогноз одной модели, два последних — факт и все четыре модели вместе. Период прогноза {formatRu(selection.forecastStart)} — {formatRu(selection.forecastEnd)} задаётся на вкладке «Прогноз».
       </p>
       {error && <div className="callout warn">{error}</div>}
-      {rows && (
-        <>
-          <div className="stats">
-            <div className="stat">
-              <b>{compact(rows[0]?.forecast_sum || 0)}</b>
-              <span>Прогноз суммы продаж, BYN</span>
-            </div>
-            <div className="stat">
-              <b>{compact(rows[0]?.forecast_qty || 0)}</b>
-              <span>Прогноз количества продаж</span>
-            </div>
-            <div className="stat">
-              <b>{SOURCE_LABEL[selection.sources.sales]}</b>
-              <span>Источник продаж</span>
-            </div>
+      {loading && <p className="small">Считаю прогноз четырёх моделей…</p>}
+      {bundle && !bundle.empty && (
+        <div className="stack">
+          <div className="field">
+            <span className="small">Период факта</span>
+            <MonthRange
+              start={selection.factStart}
+              end={selection.factEnd}
+              min="2018-01-01"
+              onChange={(factStart, factEnd) => setSelection({ ...selection, factStart, factEnd })}
+            />
           </div>
+          <h3>{bundle.label}, {SOURCE_LABEL[bundle.source]}</h3>
+          <p className="small">
+            Факт за период {compact(bundle.fact_total_sum)} BYN и {compact(bundle.fact_total_qty)} ед. Синяя линия — факт. Цветная линия — прогноз выбранной модели, он лежит только на месяцах прогноза.
+          </p>
           <div className="grid-2">
+            {bundle.models.map((model) => (
+              <div key={model.model} className="stack" style={{ gridColumn: "1 / -1" }}>
+                <div className="grid-2">
+                  <div className="stack">
+                    <h3>{modelLabel(model.model)}: сумма</h3>
+                    <LineChart
+                      zoom
+                      tall
+                      categories={labels}
+                      unit="тыс. BYN"
+                      lines={overlayLines(bundle.fact_sum, model.sum, modelLabel(model.model), MODEL_COLOR[model.model])}
+                    />
+                  </div>
+                  <div className="stack">
+                    <h3>{modelLabel(model.model)}: количество</h3>
+                    <LineChart
+                      zoom
+                      tall
+                      categories={labels}
+                      unit="тыс. ед."
+                      lines={overlayLines(bundle.fact_qty, model.qty, modelLabel(model.model), MODEL_COLOR[model.model])}
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
             <div className="stack">
-              <h3>Прогноз суммы по рядам</h3>
-              <BarChart
-                categories={rows.map((row) => row.label)}
-                name="Сумма, тыс. BYN"
-                values={rows.map((row) => row.forecast_sum / 1000)}
-                unit="тыс. BYN"
-                onSelect={setFocus}
-              />
-              <p className="small">Ось X: ряд. Ось Y: сумма прогноза, тыс. BYN.</p>
+              <h3>Все модели: сумма</h3>
+              <LineChart zoom tall categories={labels} unit="тыс. BYN" lines={allLines(bundle, "sum")} />
             </div>
             <div className="stack">
-              <h3>Прогноз количества по рядам</h3>
-              <BarChart
-                categories={rows.map((row) => row.label)}
-                name="Количество, тыс. ед."
-                values={rows.map((row) => row.forecast_qty / 1000)}
-                unit="тыс. ед."
-                onSelect={setFocus}
-              />
-              <p className="small">Ось X: ряд. Ось Y: количество прогноза, тыс. единиц.</p>
+              <h3>Все модели: количество</h3>
+              <LineChart zoom tall categories={labels} unit="тыс. ед." lines={allLines(bundle, "qty")} />
             </div>
           </div>
-          {rows[focus] && <SeriesZoom row={rows[focus]} period={`${formatMonth(selection.factStart)} — ${formatMonth(selection.factEnd)}`} />}
-          <h3>Источник каждой таблицы</h3>
-          <DataTable
-            headers={["Ряд", "Источник", "Факт, сумма", "Факт, количество", "Прогноз, сумма", "Прогноз, количество"]}
-            rows={rows.map((row) => [
-              row.label,
-              SOURCE_LABEL[row.source],
-              compact(row.fact_sum),
-              compact(row.fact_qty),
-              compact(row.forecast_sum),
-              compact(row.forecast_qty),
-            ])}
-          />
-        </>
+        </div>
       )}
+      {bundle?.empty && <div className="callout">В выбранной таблице нет строк для графика.</div>}
     </div>
   );
 }
@@ -588,7 +600,8 @@ type TrainRun = {
   trained_at: string | null;
 };
 
-type TrainResult = TrainRun & {
+type TrainResult = {
+  results: TrainRun[];
   runs: TrainRun[];
   trained_on: "rows" | "months";
   history_months: number;
@@ -632,7 +645,6 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
         body: JSON.stringify({
           table,
           source,
-          model: selection.model,
           nomenclature: selection.nomenclature || null,
           start: selection.trainStart,
           end: selection.trainEnd,
@@ -651,7 +663,7 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
     <div className="stack">
       <h2>Обучение и настройка модели</h2>
       <p className="muted">
-        Период ниже — это окно данных. Сумма, количество и страна учатся вместе. Страна берётся из выгрузки продаж, заявок и производства. Линейная регрессия, лес, бустинг и нейросеть учатся на каждой строке документа: Learn — все месяцы, кроме трёх последних, Test — эти три месяца. Хольт, бустинг по номеру месяца и наивный прогноз считают месячные итоги, отдельно по каждой стране.
+        Период ниже — это окно данных. Одна кнопка учит сразу четыре модели: линейную регрессию, случайный лес, градиентный бустинг и нейросеть. Сумма, количество и страна учатся вместе на строках документов. Learn — все месяцы, кроме трёх последних, Test — эти три месяца. Метрики всех четырёх моделей попадают в таблицу.
       </p>
       <div className="row">
         <label className="field">
@@ -669,10 +681,6 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
             <option value="asufp">АСУФП</option>
             <option value="onec">1С</option>
           </select>
-        </label>
-        <label className="field">
-          <span className="small">Модель</span>
-          <ModelSelect value={selection.model} onChange={(model) => setSelection({ ...selection, model })} />
         </label>
       </div>
       <div className="field">
@@ -694,7 +702,7 @@ export function TrainPage({ selection, setSelection }: { selection: Selection; s
         </button>
       )}
       <button type="button" className="btn primary" disabled={busy} onClick={train}>
-        {busy ? "Идёт обучение…" : "Обучить сумму, количество и страну"}
+        {busy ? "Идёт обучение четырёх моделей…" : "Обучить четыре модели"}
       </button>
       {note && <div className="callout">{note}</div>}
       {error && <div className="callout warn">{error}</div>}
@@ -890,31 +898,45 @@ function countryBars(rows: { country: string; nomenclature: string; qty: number 
   return { categories: ordered.map(([name]) => name), values: ordered.map(([, qty]) => qty / 1000) };
 }
 
-function SeriesZoom({ row, period }: { row: Summary; period: string }) {
-  const sums = row.sum_series?.length ? row.sum_series : row.sum_points;
-  const qty = row.qty_series?.length ? row.qty_series : row.qty_points;
-  return (
-    <div className="stack">
-      <h3>{row.label}: {period} и прогноз</h3>
-      <p className="small">Значки над графиком меняют масштаб, подсказка появляется при наведении. Колёсико и ползунок работают так же.</p>
-      <div className="grid-2">
-        <LineChart zoom tall categories={axisLabels(sums.map((point) => point.month))} name="Сумма, тыс. BYN" values={sums.map((point) => point.value / 1000)} unit="тыс. BYN" />
-        <LineChart zoom tall categories={axisLabels(qty.map((point) => point.month))} name="Количество, тыс. ед." values={qty.map((point) => point.value / 1000)} unit="тыс. ед." />
-      </div>
-    </div>
-  );
+const FACT_COLOR = "#1d4e89";
+const MODEL_COLOR: Record<string, string> = {
+  linear: "#c2410c",
+  forest: "#0f766e",
+  gbr: "#7c3aed",
+  mlp: "#be123c",
+};
+
+function thousands(values: (number | null)[]): (number | null)[] {
+  return values.map((value) => (value == null ? null : value / 1000));
+}
+
+function overlayLines(fact: (number | null)[], forecast: (number | null)[], name: string, color: string) {
+  return [
+    { name: "Факт", values: thousands(fact), color: FACT_COLOR },
+    { name, values: thousands(forecast), color },
+  ];
+}
+
+function allLines(bundle: Overview, kind: "sum" | "qty") {
+  const fact = kind === "sum" ? bundle.fact_sum : bundle.fact_qty;
+  return [
+    { name: "Факт", values: thousands(fact), color: FACT_COLOR },
+    ...bundle.models.map((model) => ({
+      name: modelLabel(model.model),
+      values: thousands(kind === "sum" ? model.sum : model.qty),
+      color: MODEL_COLOR[model.model] || "#111111",
+    })),
+  ];
 }
 
 function ModelSelect({ value, onChange }: { value: string; onChange: (model: string) => void }) {
+  const current = value in MODEL_COLOR ? value : "linear";
   return (
-    <select value={value} onChange={(event) => onChange(event.target.value)}>
+    <select value={current} onChange={(event) => onChange(event.target.value)}>
       <option value="linear">Линейная регрессия</option>
       <option value="forest">Случайный лес</option>
       <option value="gbr">Градиентный бустинг</option>
       <option value="mlp">Нейросеть</option>
-      <option value="holt">Хольт–Уинтерс</option>
-      <option value="boost">Бустинг по номеру месяца</option>
-      <option value="naive">Сезонный наивный</option>
     </select>
   );
 }
@@ -931,14 +953,12 @@ function scoreNote(months: number | undefined, r2Sum: number | null, r2Qty: numb
 }
 
 function trainNote(body: TrainResult): string {
-  const metrics = `Сумма: MAPE ${percent(body.mape_sum)}, MAE ${metric(body.mae_sum)}, RMSE ${metric(body.rmse_sum)}, R² ${metric(body.r2_sum, 3)}. Количество: MAPE ${percent(body.mape_qty)}, MAE ${metric(body.mae_qty)}, RMSE ${metric(body.rmse_qty)}, R² ${metric(body.r2_qty, 3)}. По странам${body.country_count ? ` (${body.country_count})` : ""}: MAPE суммы ${percent(body.mape_country_sum)}, MAPE количества ${percent(body.mape_country_qty)}.`;
   const window = body.learn_start && body.test_end
     ? ` Learn ${formatRu(body.learn_start)} — ${formatRu(body.learn_end || body.learn_start)}, Test ${formatRu(body.test_start || body.test_end)} — ${formatRu(body.test_end)}.`
     : "";
-  const size = body.trained_on === "rows"
-    ? ` Обучено на ${body.document_rows ?? 0} строках документов${body.truncated ? ", выборка обрезана на 250000 строк" : ""}. Learn ${body.learn_rows ?? 0} строк, Test ${body.test_rows ?? 0} строк.`
-    : ` Модель временного ряда обучена на ${body.history_months} месячных итогах, не на строках документов. Поэтому это занимает секунду.`;
-  return `Обучение завершено.${window}${size} ${metrics} ${scoreNote(body.history_months, body.r2_sum, body.r2_qty)}`;
+  const size = ` Обучено на ${body.document_rows ?? 0} строках документов${body.truncated ? ", выборка обрезана на 250000 строк" : ""}. Learn ${body.learn_rows ?? 0} строк, Test ${body.test_rows ?? 0} строк.`;
+  const metrics = body.results.map((item) => `${modelLabel(item.model)}: MAPE суммы ${percent(item.mape_sum)}, MAPE количества ${percent(item.mape_qty)}, по странам ${percent(item.mape_country_sum)} / ${percent(item.mape_country_qty)}.`).join(" ");
+  return `Обучены четыре модели.${window}${size} ${metrics}`;
 }
 
 function modelLabel(model: string): string {
