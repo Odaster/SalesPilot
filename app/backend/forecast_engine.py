@@ -146,10 +146,12 @@ def _estimator(kind: str, rows: int):
     if kind == "forest":
         # В Final.py лист от 20 строк и ветвление от 50: это рассчитано на тысячи заказов.
         # На коротком месячном ряду такие пороги оставляют одно число — среднее.
+        # На сотнях тысяч строк 300 деревьев не успевают до таймаута шлюза.
         leaf = 20 if rows >= 80 else 1
         split = 50 if rows >= 80 else 2
+        trees = 300 if rows < 20000 else 80
         return RandomForestRegressor(
-            n_estimators=300,
+            n_estimators=trees,
             max_depth=10,
             min_samples_leaf=leaf,
             min_samples_split=split,
@@ -157,7 +159,24 @@ def _estimator(kind: str, rows: int):
             n_jobs=1,
         )
     if kind == "gbr":
+        if rows >= 20000:
+            return GradientBoostingRegressor(n_estimators=80, max_depth=3, random_state=77)
         return GradientBoostingRegressor(random_state=77)
+    # На строках документов пакет 16 и 2000 шагов не укладываются в таймаут шлюза.
+    # Сеть та же, (16, 8), но на длинной выборке она останавливается раньше.
+    if rows >= 4000:
+        return MLPRegressor(
+            hidden_layer_sizes=(16, 8),
+            activation="relu",
+            solver="adam",
+            batch_size=512,
+            max_iter=80,
+            early_stopping=True,
+            n_iter_no_change=8,
+            learning_rate="constant",
+            learning_rate_init=0.001,
+            random_state=77,
+        )
     return MLPRegressor(
         hidden_layer_sizes=(16, 8),
         activation="relu",
@@ -382,3 +401,52 @@ def forecast_window(
             value = float(history.get(year_ago, history.get(day, 0.0)))
         points.append({"month": day.isoformat(), "value": value})
     return points, score
+
+
+def overlay_bundle(
+    monthly_rows: list[dict],
+    start: date,
+    end: date,
+    fact_start: date | None,
+    fact_end: date | None,
+) -> dict:
+    """Факт и четыре прогноза на одной оси месяцев. Факт пустой вне своего периода, прогноз — вне окна прогноза."""
+    sums = {date.fromisoformat(str(row["month"])[:10]): float(row["total_byn"] or 0) for row in monthly_rows}
+    qty = {date.fromisoformat(str(row["month"])[:10]): float(row["qty"] or 0) for row in monthly_rows}
+    ordered = sorted(sums)
+    begin = fact_start.replace(day=1) if fact_start else None
+    finish = fact_end.replace(day=1) if fact_end else None
+    fact_keys = [key for key in ordered if (begin is None or key >= begin) and (finish is None or key <= finish)]
+    forecast_keys = month_range(start, end)
+    months = sorted(set(fact_keys) | set(forecast_keys))
+    fact_set = set(fact_keys)
+    forecast_set = set(forecast_keys)
+    models = []
+    for model in REGRESSION_MODELS:
+        sum_points, sum_score = forecast_window(sums, start, end, model) if sums else ([], empty_score())
+        qty_points, qty_score = forecast_window(qty, start, end, model) if qty else ([], empty_score())
+        sum_map = {date.fromisoformat(point["month"]): point["value"] for point in sum_points}
+        qty_map = {date.fromisoformat(point["month"]): point["value"] for point in qty_points}
+        models.append(
+            {
+                "model": model,
+                "sum": [sum_map.get(month) if month in forecast_set else None for month in months],
+                "qty": [qty_map.get(month) if month in forecast_set else None for month in months],
+                "forecast_sum": sum(point["value"] for point in sum_points),
+                "forecast_qty": sum(point["value"] for point in qty_points),
+                "mape_sum": sum_score["mape"],
+                "mape_qty": qty_score["mape"],
+            }
+        )
+    return {
+        "months": [month.isoformat() for month in months],
+        "fact_sum": [sums[month] if month in fact_set else None for month in months],
+        "fact_qty": [qty[month] if month in fact_set else None for month in months],
+        "fact_total_sum": sum(sums[key] for key in fact_keys),
+        "fact_total_qty": sum(qty[key] for key in fact_keys),
+        "models": models,
+        "empty": not bool(monthly_rows),
+        "history_months": len(ordered),
+        "forecast_start": start.isoformat(),
+        "forecast_end": end.isoformat(),
+    }

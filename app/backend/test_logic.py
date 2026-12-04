@@ -4,7 +4,7 @@ import pytest
 
 from catalog import SALES
 from domain_auth import DomainError, authenticate, is_test_login, normalize_login
-from forecast_engine import forecast_window, mape, mean_score, project, score_loaded_countries, train_documents
+from forecast_engine import _estimator, forecast_window, mape, mean_score, overlay_bundle, project, score_loaded_countries, train_documents
 from sql_guard import guard_select
 from ntlm_hint import read_ntlm
 from trino_io import source_clause
@@ -41,6 +41,30 @@ def test_forecast_window_continues_after_last_fact():
     assert points[0]["value"] == 1
     assert score["mape"] is not None
     assert score["mae"] is not None
+
+
+def test_overlay_splits_fact_from_four_model_forecasts():
+    rows = [
+        {"month": date(2024, month, 1).isoformat(), "total_byn": float(month * 10), "qty": float(month)}
+        for month in range(1, 13)
+    ]
+    bundle = overlay_bundle(rows, date(2025, 1, 1), date(2025, 2, 1), date(2024, 1, 1), date(2024, 12, 1))
+    assert [item["model"] for item in bundle["models"]] == ["linear", "forest", "gbr", "mlp"]
+    assert len(bundle["months"]) == 14
+    assert bundle["fact_sum"][0] == 10
+    assert bundle["fact_sum"][-1] is None
+    assert bundle["models"][0]["sum"][0] is None
+    assert bundle["models"][0]["sum"][-1] is not None
+    assert all(len(item["sum"]) == len(item["qty"]) == 14 for item in bundle["models"])
+
+
+def test_large_network_stops_before_the_gateway_timeout():
+    model = _estimator("mlp", 20000)
+    assert model.early_stopping is True
+    assert model.max_iter <= 80
+    assert model.batch_size >= 256
+    forest = _estimator("forest", 20000)
+    assert forest.n_estimators == 80
 
 
 def test_linear_model_scores_the_holdout():

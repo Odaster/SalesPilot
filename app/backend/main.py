@@ -21,7 +21,7 @@ from catalog import (
 )
 from domain_auth import DomainError, authenticate, is_test_login, normalize_login
 from ntlm_hint import challenge_token, read_ntlm
-from forecast_engine import REGRESSION_MODELS, empty_score, forecast_window, score_loaded_countries, train_documents
+from forecast_engine import REGRESSION_MODELS, empty_score, forecast_window, overlay_bundle, train_documents
 from sql_guard import guard_select
 from trino_io import (
     TrinoUnavailable,
@@ -63,7 +63,7 @@ class SqlBody(BaseModel):
 class TrainBody(BaseModel):
     table: str
     source: str
-    model: str
+    model: str = "linear"
     nomenclature: str | None = None
     start: date | None = None
     end: date | None = None
@@ -216,6 +216,7 @@ def read_preview(
 
 @app.get("/api/overview")
 def overview(
+    table: str = "sales",
     fact_start: date | None = None,
     fact_end: date | None = None,
     sales_source: str = "asufp",
@@ -223,30 +224,30 @@ def overview(
     production_source: str = "asufp",
     forecast_start: date | None = None,
     forecast_end: date | None = None,
-    model: str = "holt",
     sp_session: str | None = Cookie(default=None),
 ):
-    _current(sp_session)
+    user = _current(sp_session)
     if fact_start and fact_end and fact_end < fact_start:
         raise HTTPException(400, "Конец периода раньше начала.")
+    series = _series(table, user["role"])
+    if not series.forecast:
+        raise HTTPException(400, "По курсам валют прогноз не строится.")
     chosen = {
         "sales": _source(sales_source),
         "requests": _source(requests_source),
         "production": _source(production_source),
     }
-    rows = []
+    source = chosen.get(series.key) or _source("asufp")
+    history = _history(series, source, None)
+    start, end = _window(history, forecast_start, forecast_end)
     try:
-        for key, source in chosen.items():
-            history = _history(SERIES[key], source, None)
-            start, end = _window(history, forecast_start, forecast_end)
-            summary = _summarize(history, start, end, _model(model), fact_start=fact_start, fact_end=fact_end)
-            summary["table"] = key
-            summary["label"] = SERIES[key].label
-            summary["source"] = source
-            rows.append(summary)
+        bundle = overlay_bundle(history, start, end, fact_start, fact_end)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return {"rows": rows}
+    bundle["table"] = series.key
+    bundle["label"] = series.label
+    bundle["source"] = source
+    return bundle
 
 
 @app.get("/api/forecast")
@@ -322,7 +323,6 @@ def train(body: TrainBody, sp_session: str | None = Cookie(default=None)):
     if not series.forecast:
         raise HTTPException(400, "По курсам валют модель не учится.")
     source = _source(body.source)
-    model = _model(body.model)
     name = (body.nomenclature or "").strip() or None
     if body.start and body.end and body.end < body.start:
         raise HTTPException(400, "Конец периода раньше начала.")
@@ -333,80 +333,50 @@ def train(body: TrainBody, sp_session: str | None = Cookie(default=None)):
         raise HTTPException(400, "В выбранном периоде нет строк для обучения.")
     period_start = body.start or min(sums)
     period_end = body.end or max(sums)
-    detail: dict = {
-        "trained_on": "months",
-        "history_months": len(sums),
-        "document_rows": None,
-        "truncated": False,
-        "learn_rows": None,
-        "test_rows": None,
-        "learn_start": None,
-        "learn_end": None,
-        "test_start": None,
-        "test_end": None,
-    }
-    if model in REGRESSION_MODELS:
-        loaded = document_rows(series, source, period_start, period_end, name)
+    loaded = document_rows(series, source, period_start, period_end, name)
+    results = []
+    window_score: dict = {}
+    for model in REGRESSION_MODELS:
         sum_score = train_documents(loaded["rows"], model, "line_byn")
         qty_score = train_documents(loaded["rows"], model, "qty")
-        detail.update(
-            {
-                "trained_on": "rows",
-                "document_rows": len(loaded["rows"]),
-                "truncated": loaded["truncated"],
-                "learn_rows": sum_score["learn_rows"],
-                "test_rows": sum_score["test_rows"],
-                "learn_start": sum_score["learn_start"],
-                "learn_end": sum_score["learn_end"],
-                "test_start": sum_score["test_start"],
-                "test_end": sum_score["test_end"],
-            }
-        )
+        if model == "linear":
+            window_score = sum_score
         country_sum = sum_score.get("country") or empty_score()
         country_qty = qty_score.get("country") or empty_score()
-        detail["country_count"] = sum_score.get("country_count") or 0
-    else:
-        last = max(sums)
-        start = date(last.year + (1 if last.month == 12 else 0), 1 if last.month == 12 else last.month + 1, 1)
-        end_month = start.month + 2
-        end = date(start.year + (end_month - 1) // 12, (end_month - 1) % 12 + 1, 1)
-        _, sum_score = forecast_window(sums, start, end, model)
-        _, qty_score = forecast_window(qty, start, end, model)
-        ordered = sorted(sums)
-        test_keys = ordered[-3:]
-        learn_keys = ordered[:-3]
-        detail.update(
+        db.save_run(series.key, source, model, sum_score, qty_score, country_sum, country_qty)
+        results.append(
             {
-                "learn_rows": len(learn_keys),
-                "test_rows": len(test_keys),
-                "learn_start": learn_keys[0].isoformat() if learn_keys else None,
-                "learn_end": learn_keys[-1].isoformat() if learn_keys else None,
-                "test_start": test_keys[0].isoformat() if test_keys else None,
-                "test_end": test_keys[-1].isoformat() if test_keys else None,
+                "series": series.key,
+                "source": source,
+                "model": model,
+                "mape_sum": sum_score["mape"],
+                "mape_qty": qty_score["mape"],
+                "mae_sum": sum_score["mae"],
+                "mae_qty": qty_score["mae"],
+                "rmse_sum": sum_score["rmse"],
+                "rmse_qty": qty_score["rmse"],
+                "r2_sum": sum_score["r2"],
+                "r2_qty": qty_score["r2"],
+                "mape_country_sum": country_sum.get("mape"),
+                "mape_country_qty": country_qty.get("mape"),
             }
         )
-        loaded = document_rows(series, source, period_start, period_end, name)
-        country_sum, country_qty = score_loaded_countries(loaded["rows"], model)
-        detail["document_rows"] = len(loaded["rows"])
-        detail["truncated"] = loaded["truncated"]
-        detail["country_count"] = len({(row.get("country") or "").strip() or "Не указана" for row in loaded["rows"]})
-    db.save_run(series.key, source, model, sum_score, qty_score, country_sum, country_qty)
     return {
         "series": series.key,
         "source": source,
-        "model": model,
-        "mape_sum": sum_score["mape"],
-        "mape_qty": qty_score["mape"],
-        "mae_sum": sum_score["mae"],
-        "mae_qty": qty_score["mae"],
-        "rmse_sum": sum_score["rmse"],
-        "rmse_qty": qty_score["rmse"],
-        "r2_sum": sum_score["r2"],
-        "r2_qty": qty_score["r2"],
-        "mape_country_sum": country_sum.get("mape"),
-        "mape_country_qty": country_qty.get("mape"),
+        "results": results,
         "runs": db.latest_runs(),
-        **detail,
+        "trained_on": "rows",
+        "history_months": len(sums),
+        "document_rows": len(loaded["rows"]),
+        "truncated": loaded["truncated"],
+        "learn_rows": window_score.get("learn_rows"),
+        "test_rows": window_score.get("test_rows"),
+        "learn_start": window_score.get("learn_start"),
+        "learn_end": window_score.get("learn_end"),
+        "test_start": window_score.get("test_start"),
+        "test_end": window_score.get("test_end"),
+        "country_count": window_score.get("country_count") or 0,
     }
 
 
@@ -504,8 +474,8 @@ def _source(source: str) -> str:
 
 
 def _model(model: str) -> str:
-    if model not in ("holt", "boost", "naive", "linear", "forest", "gbr", "mlp"):
-        raise HTTPException(400, "Неизвестная модель.")
+    if model not in REGRESSION_MODELS:
+        raise HTTPException(400, "Модель: линейная регрессия, лес, бустинг или нейросеть.")
     return model
 
 
