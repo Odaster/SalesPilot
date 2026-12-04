@@ -4,7 +4,7 @@ import pytest
 
 from catalog import SALES
 from domain_auth import DomainError, authenticate, is_test_login, normalize_login
-from forecast_engine import forecast_window, mape, project, train_documents
+from forecast_engine import forecast_window, mape, mean_score, project, score_loaded_countries, train_documents
 from sql_guard import guard_select
 from ntlm_hint import read_ntlm
 from trino_io import source_clause
@@ -89,6 +89,26 @@ def test_document_training_keeps_last_three_months_for_test():
     assert score["learn_start"] == "2024-01-01"
     assert score["test_start"] == "2024-06-01"
     assert score["mae"] is not None
+    assert score["country_count"] == 1
+    assert score["country"]["mape"] == pytest.approx(score["mape"])
+
+
+def test_country_scores_average_each_country():
+    assert mean_score([{"mape": 10, "mae": 1, "rmse": 2, "r2": 0.5}, {"mape": 30, "mae": None, "rmse": 4, "r2": -0.5}])["mape"] == 20
+    rows = []
+    for month in range(1, 9):
+        for country, amount in (("Беларусь", 10), ("Россия", 4)):
+            rows.append(
+                {
+                    "doc_date": date(2024, month, 1).isoformat(),
+                    "country": country,
+                    "qty": amount,
+                    "line_byn": amount * 2,
+                }
+            )
+    sum_score, qty_score = score_loaded_countries(rows, "naive")
+    assert sum_score["mape"] is not None
+    assert qty_score["mape"] is not None
 
 
 def test_domain_password_is_required_before_any_lookup():

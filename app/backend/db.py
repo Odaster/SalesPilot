@@ -50,6 +50,8 @@ alter table forecast_run add column if not exists rmse_sum double precision;
 alter table forecast_run add column if not exists rmse_qty double precision;
 alter table forecast_run add column if not exists r2_sum double precision;
 alter table forecast_run add column if not exists r2_qty double precision;
+alter table forecast_run add column if not exists mape_country_sum double precision;
+alter table forecast_run add column if not exists mape_country_qty double precision;
 """
 
 
@@ -152,15 +154,26 @@ def update_user(login: str, role: str, active: bool) -> dict:
     return _user_out(row)
 
 
-def save_run(series: str, source: str, model: str, sum_score: dict, qty_score: dict) -> None:
+def save_run(
+    series: str,
+    source: str,
+    model: str,
+    sum_score: dict,
+    qty_score: dict,
+    country_sum: dict | None = None,
+    country_qty: dict | None = None,
+) -> None:
+    country_sum = country_sum or {}
+    country_qty = country_qty or {}
     with connect() as conn:
         conn.execute(
             """
             insert into forecast_run (
                 series, source, model,
-                mape_sum, mape_qty, mae_sum, mae_qty, rmse_sum, rmse_qty, r2_sum, r2_qty
+                mape_sum, mape_qty, mae_sum, mae_qty, rmse_sum, rmse_qty, r2_sum, r2_qty,
+                mape_country_sum, mape_country_qty
             )
-            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 series,
@@ -174,6 +187,8 @@ def save_run(series: str, source: str, model: str, sum_score: dict, qty_score: d
                 qty_score.get("rmse"),
                 sum_score.get("r2"),
                 qty_score.get("r2"),
+                country_sum.get("mape"),
+                country_qty.get("mape"),
             ),
         )
         conn.commit()
@@ -183,15 +198,22 @@ def latest_runs() -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
             """
-            select distinct on (series, model)
+            select
                 series, source, model,
                 mape_sum, mape_qty, mae_sum, mae_qty, rmse_sum, rmse_qty, r2_sum, r2_qty,
+                mape_country_sum, mape_country_qty,
                 trained_at
             from forecast_run
-            order by series, model, trained_at desc
+            order by trained_at desc
             """
         ).fetchall()
     return [_run_out(row) for row in rows]
+
+
+def clear_runs() -> None:
+    with connect() as conn:
+        conn.execute("delete from forecast_run")
+        conn.commit()
 
 
 def _user_out(row: dict) -> dict:
@@ -217,6 +239,8 @@ def _run_out(row: dict) -> dict:
         "rmse_qty": row.get("rmse_qty"),
         "r2_sum": row.get("r2_sum"),
         "r2_qty": row.get("r2_qty"),
+        "mape_country_sum": row.get("mape_country_sum"),
+        "mape_country_qty": row.get("mape_country_qty"),
         "trained_at": _iso(row["trained_at"]),
     }
 

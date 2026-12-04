@@ -123,11 +123,15 @@ def bounds(series: Series, source: str) -> dict:
 
 
 def country_quantity(series: Series, source: str, start: date, end: date) -> list[dict]:
-    """Количество по стране и номенклатуре за период. Страна без названия попадает в «Не указана»."""
-    if not series.forecast or not series.qty or not series.nomenclature:
+    """Количество и сумма в BYN по стране и номенклатуре. Страна без названия — «Не указана».
+
+    Нет курса на день валюты — строка не входит ни в количество, ни в сумму.
+    """
+    if not series.forecast or not series.qty or not series.price or not series.nomenclature:
         raise ValueError("По этой таблице разрез по странам не строится.")
     columns = table_columns(series)
     clause = source_clause(series, source, "r", columns)
+    rates = source_clause(SERIES["rates"], source, "e", table_columns(SERIES["rates"]))
     country = "cast(null as varchar)"
     for name in ("country_of_execution", "country_of_execition"):
         if name in columns:
@@ -136,21 +140,44 @@ def country_quantity(series: Series, source: str, start: date, end: date) -> lis
     start_sql, end_sql = _dates(start, end)
     rows = query(
         f"""
+        with rates as (
+            select
+                e.currency,
+                date(e.course_date) as course_date,
+                max(try_cast(e.course_per_unit as double)) as course_per_unit
+            from {CATALOG}.{SCHEMA}.exchange_rates as e
+            where {rates}
+            group by 1, 2
+        )
         select
             coalesce(nullif(trim({country}), ''), 'Не указана') as country,
             cast(r.{series.nomenclature} as varchar) as nomenclature,
-            sum(try_cast(r.{series.qty} as double)) as qty
+            sum(try_cast(r.{series.qty} as double)) as qty,
+            sum(
+                try_cast(r.{series.price} as double) * try_cast(r.{series.qty} as double) *
+                case when r.currency = 'BYN' then 1.0 else rates.course_per_unit end
+            ) as total_byn
         from {CATALOG}.{SCHEMA}.{series.trino} as r
+        left join rates
+            on r.currency <> 'BYN'
+            and date(r.{series.date_column}) = rates.course_date
+            and r.currency = rates.currency
         where {clause}
           and r.{series.nomenclature} is not null
           and date(r.{series.date_column}) >= date '{start_sql}'
           and date(r.{series.date_column}) <= date '{end_sql}'
+          and (r.currency = 'BYN' or rates.course_per_unit is not null)
         group by 1, 2
         order by 1, 3 desc
         """
     )
     return [
-        {"country": row["country"], "nomenclature": row["nomenclature"], "qty": float(row["qty"] or 0)}
+        {
+            "country": row["country"],
+            "nomenclature": row["nomenclature"],
+            "qty": float(row["qty"] or 0),
+            "total_byn": float(row["total_byn"] or 0),
+        }
         for row in rows
         if row.get("nomenclature")
     ]

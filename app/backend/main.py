@@ -21,7 +21,7 @@ from catalog import (
 )
 from domain_auth import DomainError, authenticate, is_test_login, normalize_login
 from ntlm_hint import challenge_token, read_ntlm
-from forecast_engine import REGRESSION_MODELS, empty_score, forecast_window, train_documents
+from forecast_engine import REGRESSION_MODELS, empty_score, forecast_window, score_loaded_countries, train_documents
 from sql_guard import guard_select
 from trino_io import (
     TrinoUnavailable,
@@ -362,6 +362,9 @@ def train(body: TrainBody, sp_session: str | None = Cookie(default=None)):
                 "test_end": sum_score["test_end"],
             }
         )
+        country_sum = sum_score.get("country") or empty_score()
+        country_qty = qty_score.get("country") or empty_score()
+        detail["country_count"] = sum_score.get("country_count") or 0
     else:
         last = max(sums)
         start = date(last.year + (1 if last.month == 12 else 0), 1 if last.month == 12 else last.month + 1, 1)
@@ -382,7 +385,12 @@ def train(body: TrainBody, sp_session: str | None = Cookie(default=None)):
                 "test_end": test_keys[-1].isoformat() if test_keys else None,
             }
         )
-    db.save_run(series.key, source, model, sum_score, qty_score)
+        loaded = document_rows(series, source, period_start, period_end, name)
+        country_sum, country_qty = score_loaded_countries(loaded["rows"], model)
+        detail["document_rows"] = len(loaded["rows"])
+        detail["truncated"] = loaded["truncated"]
+        detail["country_count"] = len({(row.get("country") or "").strip() or "Не указана" for row in loaded["rows"]})
+    db.save_run(series.key, source, model, sum_score, qty_score, country_sum, country_qty)
     return {
         "series": series.key,
         "source": source,
@@ -395,9 +403,20 @@ def train(body: TrainBody, sp_session: str | None = Cookie(default=None)):
         "rmse_qty": qty_score["rmse"],
         "r2_sum": sum_score["r2"],
         "r2_qty": qty_score["r2"],
+        "mape_country_sum": country_sum.get("mape"),
+        "mape_country_qty": country_qty.get("mape"),
         "runs": db.latest_runs(),
         **detail,
     }
+
+
+@app.delete("/api/train")
+def clear_train_log(sp_session: str | None = Cookie(default=None)):
+    user = _current(sp_session)
+    if not can_train(user["role"]):
+        raise HTTPException(403, "Обучение доступно только суперадмину.")
+    db.clear_runs()
+    return {"runs": []}
 
 
 @app.get("/api/train")
