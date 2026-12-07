@@ -390,6 +390,7 @@ export function DataPage({
   const current = meta.tables.find((item) => item.key === table) || meta.tables[0];
   const [picked, setPicked] = useState<string[]>(current.columns.map((column) => column.key));
   const [preview, setPreview] = useState<{ columns: Column[]; rows: Record<string, unknown>[] } | null>(null);
+  const [missing, setMissing] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [sourceStarts, setSourceStarts] = useState<{ asufp: string; onec: string }>({ asufp: "", onec: "" });
   const source = selection.sources[table as keyof Selection["sources"]];
@@ -435,7 +436,14 @@ export function DataPage({
     const params = new URLSearchParams({ table, source, start, end });
     if (!sales) params.set("columns", picked.join(","));
     try {
-      setPreview(await api(`/api/preview?${params}`));
+      const body = await api<{ columns: Column[]; rows: Record<string, unknown>[]; missing?: Column[] }>(`/api/preview?${params}`);
+      const absent = body.missing || [];
+      setMissing(absent.map((column) => column.label));
+      if (absent.length) {
+        const absentKeys = new Set(absent.map((column) => column.key));
+        setPicked((items) => items.filter((item) => !absentKeys.has(item)));
+      }
+      setPreview(body);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось прочитать таблицу");
     }
@@ -519,6 +527,9 @@ export function DataPage({
         <p className="small">В таблице нет ключа source_system. Источник задаётся кодом ASYFP или 1C при загрузке, не датой документа.</p>
       )}
       {error && <div className="callout warn">{error}</div>}
+      {missing.length > 0 && (
+        <p className="small">В этой выгрузке нет колонок: {missing.join(", ")}. Остальные колонки показаны.</p>
+      )}
       {preview && (
         <>
           <p className="small">Показано {preview.rows.length} строк, не больше 500. Таблица крутится вниз и вправо, шапка остаётся на месте.</p>
