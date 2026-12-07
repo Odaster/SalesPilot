@@ -68,33 +68,32 @@ def _quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def _select_column_names(sql: str) -> set[str]:
+    """Имена из описания курсора. LIMIT 0 не возвращает строк, но колонки в нём те же, что у SELECT *."""
+    try:
+        with _connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(sql)
+            description = cursor.description or []
+    except TrinoUnavailable:
+        raise
+    except TrinoUserError as exc:
+        raise ValueError(exc.message or "Trino отклонил запрос.") from exc
+    except Exception as exc:
+        message = str(exc)
+        if "Connection" in message or "timed out" in message or "refused" in message or "Name or service not known" in message:
+            raise TrinoUnavailable("Нет соединения с Trino. Проверьте, что контейнер trino запущен.") from exc
+        raise
+    return {str(item[0]) for item in description if item and item[0]}
+
+
 def table_columns(series: Series) -> set[str]:
-    """Имена колонок как их показывает Trino в DESCRIBE, не только information_schema."""
+    """Колонки как у SELECT * в Trino. information_schema у Iceberg часть из них не показывает."""
     with _lock:
         cached = _columns.get(series.trino)
         if cached is not None:
             return cached
-    found: set[str] = set()
-    try:
-        described = query(f"describe {CATALOG}.{SCHEMA}.{series.trino}")
-    except ValueError:
-        described = []
-    for row in described:
-        name = row.get("Column") or row.get("column")
-        if name is None and row:
-            name = next(iter(row.values()))
-        if name:
-            found.add(str(name))
-    if not found:
-        rows = query(
-            f"""
-            select column_name
-            from {CATALOG}.information_schema.columns
-            where table_schema = ? and table_name = ?
-            """,
-            [SCHEMA, series.trino],
-        )
-        found = {str(row["column_name"]) for row in rows if row.get("column_name")}
+    found = _select_column_names(f"select * from {CATALOG}.{SCHEMA}.{series.trino} limit 0")
     with _lock:
         _columns[series.trino] = found
     return found
@@ -338,6 +337,7 @@ def preview_with_source(series: Series, source: str, start: date, end: date, key
 COLUMN_ALIASES = {
     "country_of_execution": "country_of_execition",
     "country_of_execition": "country_of_execution",
+    "counteragent": "client",
 }
 
 

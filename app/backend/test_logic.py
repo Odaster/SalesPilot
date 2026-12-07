@@ -107,6 +107,8 @@ def test_missing_preview_column_is_skipped_not_rejected():
     assert _physical_column("client", {"date", "source_system"}) is None
     assert _physical_column("Client", {"client"}) == "client"
     assert _physical_column("country_of_execution", {"country_of_execition"}) == "country_of_execition"
+    assert _physical_column("counteragent", {"client", "date"}) == "client"
+    assert _physical_column("client", {"client", "date"}) == "client"
 
 
 def test_document_training_keeps_last_three_months_for_test():

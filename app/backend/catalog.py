@@ -61,7 +61,7 @@ REQUESTS = Series(
     price="calculated_package_price",
     forecast=True,
     columns=(
-        _col("counteragent", "Контрагент"),
+        _col("client", "Контрагент"),
         _col("date", "Дата"),
         _col("code_gp", "Код ГП"),
         _col("nomenclature", "Номенклатура"),
