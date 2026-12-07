@@ -11,7 +11,7 @@ from threading import Lock
 from trino.dbapi import connect
 from trino.exceptions import TrinoUserError
 
-from catalog import SOURCE_CODES, SERIES, Series
+from catalog import SOURCE_CODES, SOURCE_LABEL, SERIES, Series
 
 HOST = os.environ.get("TRINO_HOST", "trino")
 PORT = int(os.environ.get("TRINO_PORT", "8080"))
@@ -64,20 +64,37 @@ def query(sql: str, params: list | None = None) -> list[dict]:
         raise
 
 
+def _quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
 def table_columns(series: Series) -> set[str]:
+    """Имена колонок как их показывает Trino в DESCRIBE, не только information_schema."""
     with _lock:
         cached = _columns.get(series.trino)
         if cached is not None:
             return cached
-    rows = query(
-        f"""
-        select column_name
-        from {CATALOG}.information_schema.columns
-        where table_schema = ? and table_name = ?
-        """,
-        [SCHEMA, series.trino],
-    )
-    found = {row["column_name"] for row in rows}
+    found: set[str] = set()
+    try:
+        described = query(f"describe {CATALOG}.{SCHEMA}.{series.trino}")
+    except ValueError:
+        described = []
+    for row in described:
+        name = row.get("Column") or row.get("column")
+        if name is None and row:
+            name = next(iter(row.values()))
+        if name:
+            found.add(str(name))
+    if not found:
+        rows = query(
+            f"""
+            select column_name
+            from {CATALOG}.information_schema.columns
+            where table_schema = ? and table_name = ?
+            """,
+            [SCHEMA, series.trino],
+        )
+        found = {str(row["column_name"]) for row in rows if row.get("column_name")}
     with _lock:
         _columns[series.trino] = found
     return found
@@ -92,14 +109,15 @@ def source_clause(series: Series, source: str, alias: str, columns: set[str]) ->
     """Источник — ключ source_system, который пишет загрузчик из --source. Дата документа источник не выбирает."""
     if source not in SOURCE_CODES:
         raise ValueError("Источник должен быть 1С или АСУФП.")
-    if "source_system" not in columns:
+    physical = _physical_column("source_system", columns)
+    if physical is None:
         return "1 = 0"
     codes = ", ".join(f"'{code}'" for code in SOURCE_CODES[source])
-    return f"{alias}.source_system in ({codes})"
+    return f"{alias}.{_quote(physical)} in ({codes})"
 
 
 def source_mode(columns: set[str]) -> str:
-    return "column" if "source_system" in columns else "missing"
+    return "column" if _physical_column("source_system", columns) else "missing"
 
 
 def bounds(series: Series, source: str) -> dict:
@@ -268,8 +286,9 @@ def run_select(sql: str) -> dict:
 
 
 def literal_source(series: Series, source: str, columns: set[str]) -> str:
-    if "source_system" in columns:
-        return f"cast(t.source_system as varchar) as source"
+    physical = _physical_column("source_system", columns)
+    if physical is not None:
+        return f"cast(t.{_quote(physical)} as varchar) as source"
     return f"'{SOURCE_LABEL[source]}' as source"
 
 
@@ -277,32 +296,43 @@ def preview_with_source(series: Series, source: str, start: date, end: date, key
     columns = table_columns(series)
     selected_keys = keys or [item.key for item in series.columns]
     known = {item.key: item for item in series.columns}
+    date_name = _physical_column(series.date_column, columns)
+    if date_name is None:
+        raise ValueError(f"В DWH нет колонки {series.date_column}.")
     parts = []
     headers = []
+    missing = []
     for key in selected_keys:
         column = known.get(key)
         if column is None:
             raise ValueError(f"Колонка «{key}» в этой таблице недоступна.")
-        headers.append({"key": column.key, "label": column.label})
         if column.key == "source":
+            headers.append({"key": column.key, "label": column.label})
             parts.append(literal_source(series, source, columns))
-        else:
-            physical = _physical_column(column.key, columns)
-            parts.append(f"t.{physical} as {column.key}")
+            continue
+        physical = _physical_column(column.key, columns)
+        if physical is None:
+            missing.append({"key": column.key, "label": column.label})
+            continue
+        headers.append({"key": column.key, "label": column.label})
+        parts.append(f"t.{_quote(physical)} as {_quote(column.key)}")
+    if not parts:
+        raise ValueError("В этой таблице нет выбранных колонок.")
     clause = source_clause(series, source, "t", columns)
     start_sql, end_sql = _dates(start, end)
+    quoted_date = _quote(date_name)
     rows = query(
         f"""
         select {", ".join(parts)}
         from {CATALOG}.{SCHEMA}.{series.trino} as t
         where {clause}
-          and date(t.{series.date_column}) >= date '{start_sql}'
-          and date(t.{series.date_column}) <= date '{end_sql}'
-        order by t.{series.date_column} desc
+          and date(t.{quoted_date}) >= date '{start_sql}'
+          and date(t.{quoted_date}) <= date '{end_sql}'
+        order by t.{quoted_date} desc
         limit 500
         """
     )
-    return {"columns": headers, "rows": rows, "source_mode": source_mode(columns)}
+    return {"columns": headers, "rows": rows, "missing": missing, "source_mode": source_mode(columns)}
 
 
 COLUMN_ALIASES = {
@@ -311,13 +341,15 @@ COLUMN_ALIASES = {
 }
 
 
-def _physical_column(key: str, columns: set[str]) -> str:
-    if key in columns:
-        return key
+def _physical_column(key: str, columns: set[str]) -> str | None:
+    """Имя колонки в Trino. Нет колонки — None, а не ошибка всей выборки."""
+    folded = {name.lower(): name for name in columns}
+    if key.lower() in folded:
+        return folded[key.lower()]
     alternate = COLUMN_ALIASES.get(key)
-    if alternate and alternate in columns:
-        return alternate
-    raise ValueError(f"В DWH нет колонки {key}.")
+    if alternate and alternate.lower() in folded:
+        return folded[alternate.lower()]
+    return None
 
 
 def document_rows(series: Series, source: str, start: date, end: date, nomenclature: str | None, limit: int = 250000) -> dict:

@@ -18,7 +18,7 @@ from forecast_engine import (
 )
 from sql_guard import guard_select
 from ntlm_hint import read_ntlm
-from trino_io import source_clause
+from trino_io import _physical_column, source_clause
 
 
 def test_select_gets_a_limit():
@@ -100,6 +100,13 @@ def test_source_clause_uses_loader_codes():
     assert "date '" not in asufp
     assert "date '" not in onec
     assert source_clause(SALES, "asufp", "t", {"date"}) == "1 = 0"
+    assert "ASYFP" in source_clause(SALES, "asufp", "t", {"Source_System"})
+
+
+def test_missing_preview_column_is_skipped_not_rejected():
+    assert _physical_column("client", {"date", "source_system"}) is None
+    assert _physical_column("Client", {"client"}) == "client"
+    assert _physical_column("country_of_execution", {"country_of_execition"}) == "country_of_execition"
 
 
 def test_document_training_keeps_last_three_months_for_test():
