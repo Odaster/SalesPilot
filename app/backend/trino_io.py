@@ -68,6 +68,21 @@ def _quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+# АСУФП пишет белорусский рубль кодом BYR. Цена упаковки при этом в нынешнем рубле, не в старом до 2016 года.
+# Курса на BYR в exchange_rates нет, поэтому без этой подстановки месяц документа в график не попадает.
+LOCAL_CURRENCY = ("BYN", "BYR")
+
+
+def _local_currency(alias: str) -> str:
+    codes = ", ".join(f"'{code}'" for code in LOCAL_CURRENCY)
+    return f"{alias}.currency in ({codes})"
+
+
+def _foreign_currency(alias: str) -> str:
+    codes = ", ".join(f"'{code}'" for code in LOCAL_CURRENCY)
+    return f"{alias}.currency not in ({codes})"
+
+
 def _select_column_names(sql: str) -> set[str]:
     """Имена из описания курсора. LIMIT 0 не возвращает строк, но колонки в нём те же, что у SELECT *."""
     try:
@@ -172,18 +187,18 @@ def country_quantity(series: Series, source: str, start: date, end: date) -> lis
             sum(try_cast(r.{series.qty} as double)) as qty,
             sum(
                 try_cast(r.{series.price} as double) * try_cast(r.{series.qty} as double) *
-                case when r.currency = 'BYN' then 1.0 else rates.course_per_unit end
+                case when {_local_currency("r")} then 1.0 else rates.course_per_unit end
             ) as total_byn
         from {CATALOG}.{SCHEMA}.{series.trino} as r
         left join rates
-            on r.currency <> 'BYN'
+            on {_foreign_currency("r")}
             and date(r.{series.date_column}) = rates.course_date
             and r.currency = rates.currency
         where {clause}
           and r.{series.nomenclature} is not null
           and date(r.{series.date_column}) >= date '{start_sql}'
           and date(r.{series.date_column}) <= date '{end_sql}'
-          and (r.currency = 'BYN' or rates.course_per_unit is not null)
+          and ({_local_currency("r")} or rates.course_per_unit is not null)
         group by 1, 2
         order by 1, 3 desc
         """
@@ -249,16 +264,16 @@ def monthly(series: Series, source: str, nomenclature: str | None) -> list[dict]
         ),
         lines as (
             select
-                date_trunc('month', r.{series.date_column}) as month,
+                date_trunc('month', cast(r.{series.date_column} as date)) as month,
                 try_cast(r.{series.qty} as decimal(18, 3)) as qty,
                 try_cast(r.{series.price} as decimal(18, 4)) as price,
                 case
-                    when r.currency = 'BYN' then cast(1 as decimal(18, 8))
+                    when {_local_currency("r")} then cast(1 as decimal(18, 8))
                     else rates.course_per_unit
                 end as rate
             from {CATALOG}.{SCHEMA}.{series.trino} as r
             left join rates
-                on r.currency <> 'BYN'
+                on {_foreign_currency("r")}
                 and date(r.{series.date_column}) = rates.course_date
                 and r.currency = rates.currency
             where {fact}{name_sql}
@@ -391,12 +406,12 @@ def document_rows(series: Series, source: str, start: date, end: date, nomenclat
             try_cast(r.{series.qty} as double) as qty,
             try_cast(r.{series.price} as double) * try_cast(r.{series.qty} as double) *
                 case
-                    when r.currency = 'BYN' then 1.0
+                    when {_local_currency("r")} then 1.0
                     else rates.course_per_unit
                 end as line_byn
         from {CATALOG}.{SCHEMA}.{series.trino} as r
         left join rates
-            on r.currency <> 'BYN'
+            on {_foreign_currency("r")}
             and date(r.{series.date_column}) = rates.course_date
             and r.currency = rates.currency
         where {fact}{name_sql}
